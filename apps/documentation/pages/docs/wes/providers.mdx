@@ -320,6 +320,10 @@ function WorkflowMonitor({ runId }) {
 }
 ```
 
+## Output Provider
+
+`ecc-client-ga4gh-wes-run-output` reads files from the deployment's storage, not the WES API, so it takes a `WesOutputProvider` instead. See [Run Output](/docs/wes/components/run-output#output-provider).
+
 ## Custom Providers
 
 For custom use cases, you can extend `RestWesProvider` or implement the `WesProvider` interface directly. This is useful for:

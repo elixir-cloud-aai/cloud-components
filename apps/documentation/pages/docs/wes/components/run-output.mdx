@@ -1,0 +1,153 @@
+import { Callout, Tabs } from 'nextra/components'
+import ComponentName from '@/components/common/ComponentName'
+import RunOutputPreview from '@/components/packages/wes/RunOutputPreview'
+
+# EccClientGa4ghWesRunOutput Component
+
+<ComponentName
+  tagName='ecc-client-ga4gh-wes-run-output'
+  reactTagName='ECCClientGa4ghWesRunOutput'
+  version='2.0.0-alpha.52'
+/>
+
+## Overview
+
+The `ecc-client-ga4gh-wes-run-output` component shows one output of a workflow run, as the workflow's [GA4GH IO Schema](https://github.com/elixir-cloud-aai/ga4gh-io-schema) describes it (version 0.3.0, commit [`2c3dc49`](https://github.com/elixir-cloud-aai/ga4gh-io-schema/tree/2c3dc49ad89f0a556272f160369a2a2d7a21dac3)). Pass it the output's schema and its value from the run's outputs; render one per output, e.g. in the `outputs` slot of [`ecc-client-ga4gh-wes-run`](./run).
+
+Each output is a row with its title, file name and description, and buttons to copy the URI and download the file:
+
+| Output | Shown as |
+|--------|----------|
+| File with `table-viewer` (CSV, TSV) | A table; the first row is the header |
+| File with `html-viewer` | The HTML in a sandboxed frame |
+| Any other file | Download only |
+| List of files, or files keyed by name | One row that expands to its files |
+| Any other value | The value as text |
+
+## Security
+
+Outputs and schemas are treated as untrusted:
+
+- Titles, descriptions and table cells are shown as text, never as markup.
+- HTML is shown in an `iframe` with an empty `sandbox` and a Content Security Policy: no scripts, no external loads, and links can't navigate the frame.
+- Files are only downloaded, never linked, and only for URIs whose scheme is in `allowedSchemes`. Schemes such as `javascript`, `data` and `file` are always refused.
+
+## Usage
+
+The preview shows the outputs of the IO Schema's demo workflow. The report tries to run a script and load an external image; both are blocked.
+
+<Tabs items={['Preview', 'React', 'HTML']}>
+  <Tabs.Tab>
+    <RunOutputPreview />
+  </Tabs.Tab>
+
+  <Tabs.Tab>
+    ```tsx showLineNumbers copy filename="run-output.tsx"
+    import React from 'react';
+    import { ECCClientGa4ghWesRunOutput } from '@elixir-cloud/wes/react';
+    import type { WesOutputProvider } from '@elixir-cloud/wes/providers';
+
+    const provider: WesOutputProvider = {
+      fetchOutput: (uri, init) =>
+        fetch(`/api/outputs?uri=${encodeURIComponent(uri)}`, init),
+      getDownloadUrl: async (uri) =>
+        `/api/outputs?uri=${encodeURIComponent(uri)}&download=1`,
+    };
+
+    const allowedSchemes = ['drs', 'https', 's3'];
+
+    const schema = {
+      type: 'string',
+      title: 'Read counts per reference (TSV)',
+      'x-ga4gh-file': { kind: 'file', mediaType: 'text/tab-separated-values' },
+      'x-ga4gh-ui-widget': 'table-viewer',
+    };
+
+    export default function RunOutput() {
+      return (
+        <ECCClientGa4ghWesRunOutput
+          name="read_counts"
+          schema={schema}
+          value="s3://bucket/runs/7/read_counts.tsv"
+          provider={provider}
+          allowedSchemes={allowedSchemes}
+        />
+      );
+    }
+    ```
+  </Tabs.Tab>
+
+  <Tabs.Tab>
+    ```html showLineNumbers copy filename="run-output.html"
+    <!DOCTYPE html>
+    <html lang="en">
+      <head>
+        <script type="module" src="https://esm.sh/@elixir-cloud/wes@2.0.0-alpha.52"></script>
+      </head>
+      <body>
+        <ecc-client-ga4gh-wes-run-output
+          name="report"
+          allowed-schemes="drs https s3"
+        ></ecc-client-ga4gh-wes-run-output>
+
+        <script type="module">
+          const element = document.querySelector('ecc-client-ga4gh-wes-run-output');
+          element.schema = {
+            type: 'string',
+            title: 'Alignment report (HTML)',
+            'x-ga4gh-file': { kind: 'file', mediaType: 'text/html' },
+            'x-ga4gh-ui-widget': 'html-viewer',
+          };
+          element.value = 's3://bucket/runs/7/report.html';
+          element.provider = {
+            fetchOutput: (uri, init) =>
+              fetch(`/api/outputs?uri=${encodeURIComponent(uri)}`, init),
+            getDownloadUrl: async (uri) =>
+              `/api/outputs?uri=${encodeURIComponent(uri)}&download=1`,
+          };
+        </script>
+      </body>
+    </html>
+    ```
+  </Tabs.Tab>
+</Tabs>
+
+## Output provider
+
+The component fetches and downloads files only through a `WesOutputProvider`. The app decides how storage URIs (e.g. `s3://`, `drs://`) become URLs and adds credentials. Without a provider, files are shown as URIs only.
+
+```typescript
+interface WesOutputProvider {
+  fetchOutput(uri: string, init?: { signal?: AbortSignal }): Promise<Response>;
+  getDownloadUrl(uri: string): Promise<string>;
+}
+```
+
+<Callout type="warning">
+  Download URLs must be served with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. A provider that resolves URIs on a server (a proxy, a presigning service) must accept only the deployment's own storage and DRS hosts: `https` outputs can name any host.
+</Callout>
+
+## Properties
+
+| Property | Attribute | Type | Default | Description |
+|----------|-----------|------|---------|-------------|
+| `name` | `name` | `string` | `""` | Key of the output; the title if the schema has none. |
+| `schema` | | `object` | `undefined` | Schema of the output in the IO Schema's `outputs`. |
+| `value` | | `unknown` | `undefined` | Value of the output. |
+| `provider` | | `WesOutputProvider` | `undefined` | Fetches and downloads files. |
+| `allowedSchemes` | `allowed-schemes` | `string[]` | `["drs", "https"]` | URI schemes that may be fetched or downloaded. |
+| `maxRows` | `max-rows` | `number` | `1000` | Rows a table shows at most. |
+
+Tables also show at most 100 columns, lists at most 50 files, and viewers read at most 5 MiB of a file; the rest is offered for download.
+
+## Methods
+
+| Method | Description |
+|--------|-------------|
+| `reload()` | Loads the output again, e.g. to retry files that failed. |
+
+## CSS Parts
+
+| Part | Description |
+|------|-------------|
+| `base` | The container of the output. |
