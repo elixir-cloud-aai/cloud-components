@@ -12,7 +12,7 @@ const allowedSchemes = ['drs', 'https', 's3'];
 export default function RunOutputPreview() {
   return (
     <PreviewLayout>
-      <div className='flex flex-col gap-6'>
+      <div className='flex flex-col'>
         {Object.keys(outputSchemas).map((name) => (
           <ECCClientGa4ghWesRunOutput
             key={name}
