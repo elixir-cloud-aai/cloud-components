@@ -135,7 +135,7 @@ export function viewerOf(schema: unknown): Viewer | null {
 }
 
 /** The last segment of the path of a URI, for a label. */
-function fileName(uri: string): string {
+export function fileName(uri: string): string {
   const path = uri.split(/[?#]/)[0].replace(/\/+$/, "");
   const name = path.slice(path.lastIndexOf("/") + 1);
   try {
@@ -370,6 +370,17 @@ export async function readLimitedText(
 }
 
 /**
+ * Default styles of HTML outputs, so that reports without styles of their
+ * own don't fall back to the browser's serif defaults. They come before the
+ * markup, so the report's own styles override them.
+ */
+const HTML_OUTPUT_BASE_CSS =
+  "body{margin:16px;font:14px/1.5 ui-sans-serif,system-ui,-apple-system,'Segoe UI',sans-serif;color:#18181b}" +
+  "h1{font-size:20px;margin:0 0 8px}h2{font-size:15px;margin:20px 0 6px}" +
+  "pre,code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px}" +
+  "table{border-collapse:collapse}td,th{padding:4px 8px;border-bottom:1px solid #e4e4e7}";
+
+/**
  * The `srcdoc` of a sandboxed frame for an HTML output: a Content Security
  * Policy that blocks external loads, placed before the untrusted markup so
  * that it applies to all of it, and no referrer.
@@ -390,5 +401,5 @@ export function htmlSrcdoc(markup: string): string {
     element.removeAttribute("target");
     element.removeAttribute("referrerpolicy");
   });
-  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${HTML_OUTPUT_CSP}"><meta name="referrer" content="no-referrer"><base target="_blank">${doc.documentElement.outerHTML}`;
+  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${HTML_OUTPUT_CSP}"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${HTML_OUTPUT_BASE_CSS}</style>${doc.documentElement.outerHTML}`;
 }

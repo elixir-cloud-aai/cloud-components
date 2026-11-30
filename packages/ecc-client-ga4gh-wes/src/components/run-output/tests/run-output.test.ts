@@ -120,12 +120,12 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       await settled(el);
 
       expect(provider.fetchOutput.firstCall.args[0]).to.equal(COUNTS);
-      const heads = root(el).querySelectorAll("ecc-utils-design-table-head");
+      const heads = root(el).querySelectorAll("th");
       expect(Array.from(heads, (h) => h.textContent?.trim())).to.deep.equal([
         "reference",
         "mapped",
       ]);
-      const cells = root(el).querySelectorAll("ecc-utils-design-table-cell");
+      const cells = root(el).querySelectorAll("td");
       expect(cells[1].textContent?.trim()).to.equal(
         "<img src=x onerror=alert(1)>"
       );
@@ -137,9 +137,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       const el = await render(tableSchema, COUNTS, provider, { maxRows: 2 });
       await settled(el);
 
-      const rows = root(el).querySelectorAll(
-        "ecc-utils-design-table-body ecc-utils-design-table-row"
-      );
+      const rows = root(el).querySelectorAll("tbody tr");
       expect(rows.length).to.equal(2);
       expect(root(el).textContent).to.contain("first 2 rows");
       expect(downloadButtons(el).length).to.equal(1);
@@ -151,9 +149,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       const el = await render(tableSchema, COUNTS, provider, { maxBytes: 11 });
       await settled(el);
 
-      const rows = root(el).querySelectorAll(
-        "ecc-utils-design-table-body ecc-utils-design-table-row"
-      );
+      const rows = root(el).querySelectorAll("tbody tr");
       expect(rows.length).to.equal(1);
       expect(root(el).textContent).to.contain("first row only");
     });
@@ -285,9 +281,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
         "s1",
         "s2",
       ]);
-      expect(
-        root(el).querySelectorAll("ecc-utils-design-table").length
-      ).to.equal(2);
+      expect(root(el).querySelectorAll("table").length).to.equal(2);
     });
 
     it("shows records as JSON text", async () => {
@@ -309,7 +303,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       await settled(el);
 
       expect(root(el).textContent).to.contain("not found");
-      expect(root(el).querySelector("ecc-utils-design-table")).to.equal(null);
+      expect(root(el).querySelector("table")).to.equal(null);
       expect(downloadButtons(el).length).to.equal(1);
     });
 
@@ -463,7 +457,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       const el = await render(tableSchema, COUNTS, provider, { maxBytes: 5 });
       await settled(el);
 
-      expect(root(el).querySelector("ecc-utils-design-table")).to.equal(null);
+      expect(root(el).querySelector("table")).to.equal(null);
       expect(root(el).textContent).to.contain("too large");
       expect(downloadButtons(el).length).to.equal(1);
     });
@@ -475,12 +469,8 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       });
       await settled(el);
 
-      expect(
-        root(el).querySelectorAll("ecc-utils-design-table-head").length
-      ).to.equal(2);
-      expect(
-        root(el).querySelectorAll("ecc-utils-design-table-cell").length
-      ).to.equal(2);
+      expect(root(el).querySelectorAll("th").length).to.equal(2);
+      expect(root(el).querySelectorAll("td").length).to.equal(2);
       expect(root(el).textContent).to.contain("first 2 columns");
     });
 
@@ -524,9 +514,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       });
       await settled(el);
 
-      expect(
-        root(el).querySelectorAll("ecc-utils-design-table-cell").length
-      ).to.equal(2);
+      expect(root(el).querySelectorAll("td").length).to.equal(2);
       expect(root(el).querySelector("[data-notice]")).to.equal(null);
     });
   });
@@ -552,7 +540,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       await settled(el);
 
       // a: header and 2 rows (6 cells); b: none left; c: none left
-      const cells = root(el).querySelectorAll("ecc-utils-design-table-cell");
+      const cells = root(el).querySelectorAll("td");
       expect(Array.from(cells, (c) => c.textContent?.trim())).to.deep.equal([
         "1",
         "2",
@@ -635,7 +623,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       await settled(el);
 
       expect(root(el).textContent).to.contain("no response within 0.05 s");
-      const cells = root(el).querySelectorAll("ecc-utils-design-table-cell");
+      const cells = root(el).querySelectorAll("td");
       expect(Array.from(cells, (c) => c.textContent?.trim())).to.deep.equal([
         "b",
       ]);
@@ -656,9 +644,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       await settled(el);
 
       expect(provider.fetchOutput.callCount).to.equal(2);
-      expect(root(el).querySelector("ecc-utils-design-table")).not.to.equal(
-        null
-      );
+      expect(root(el).querySelector("table")).not.to.equal(null);
     });
 
     it("counts files left out of a list that grows", async () => {
@@ -687,9 +673,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       await el.updateComplete;
 
       expect(provider.fetchOutput.callCount).to.equal(1);
-      expect(root(el).querySelector("ecc-utils-design-table")).not.to.equal(
-        null
-      );
+      expect(root(el).querySelector("table")).not.to.equal(null);
     });
 
     it("refetches when the allow-list changes", async () => {
@@ -772,7 +756,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
     });
     await el.updateComplete;
 
-    const cells = root(el).querySelectorAll("ecc-utils-design-table-cell");
+    const cells = root(el).querySelectorAll("td");
     expect(Array.from(cells, (c) => c.textContent?.trim())).to.deep.equal([
       "new",
     ]);
