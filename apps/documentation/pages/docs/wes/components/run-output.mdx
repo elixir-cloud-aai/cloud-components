@@ -137,9 +137,8 @@ interface WesOutputProvider {
 | `provider` | | `WesOutputProvider` | `undefined` | Fetches and downloads files. |
 | `allowedSchemes` | `allowed-schemes` | `string[]` | `["drs", "https"]` | URI schemes that may be fetched or downloaded. |
 | `maxRows` | `max-rows` | `number` | `1000` | Rows a table shows at most. |
-| `maxColumns` | `max-columns` | `number` | `100` | Columns a table shows at most. |
-| `maxFiles` | `max-files` | `number` | `50` | Files of a list shown at most. |
-| `maxBytes` | `max-bytes` | `number` | `5242880` | Bytes of a file a viewer reads at most. |
+
+Tables also show at most 100 columns, lists at most 50 files, and viewers read at most 5 MiB of a file; the rest is offered for download.
 
 ## Methods
 

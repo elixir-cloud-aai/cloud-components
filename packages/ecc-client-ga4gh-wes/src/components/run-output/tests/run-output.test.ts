@@ -60,18 +60,19 @@ const render = async (
     maxBytes?: number;
     schemes?: string[];
   } = {}
-) =>
-  fixture<ECCClientGa4ghWesRunOutput>(html`<ecc-client-ga4gh-wes-run-output
+) => {
+  ECCClientGa4ghWesRunOutput.maxColumns = options.maxColumns ?? 100;
+  ECCClientGa4ghWesRunOutput.maxFiles = options.maxFiles ?? 50;
+  ECCClientGa4ghWesRunOutput.maxBytes = options.maxBytes ?? 1024 * 1024;
+  return fixture<ECCClientGa4ghWesRunOutput>(html`<ecc-client-ga4gh-wes-run-output
     name="out"
     .schema=${schema}
     .value=${value}
     .provider=${provider}
     .allowedSchemes=${options.schemes ?? SCHEMES}
     .maxRows=${options.maxRows ?? 1000}
-    .maxColumns=${options.maxColumns ?? 100}
-    .maxFiles=${options.maxFiles ?? 50}
-    .maxBytes=${options.maxBytes ?? 1024 * 1024}
   ></ecc-client-ga4gh-wes-run-output>`);
+};
 
 const root = (el: ECCClientGa4ghWesRunOutput) => el.shadowRoot as ShadowRoot;
 
@@ -87,6 +88,9 @@ const downloadButtons = (el: ECCClientGa4ghWesRunOutput) =>
 describe("ecc-client-ga4gh-wes-run-output", () => {
   afterEach(() => {
     sinon.restore();
+    ECCClientGa4ghWesRunOutput.maxColumns = 100;
+    ECCClientGa4ghWesRunOutput.maxFiles = 50;
+    ECCClientGa4ghWesRunOutput.maxBytes = 5 * 1024 * 1024;
   });
 
   it("shows the title and description as text", async () => {
@@ -505,12 +509,10 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       expect(root(el).textContent).to.contain("2 more not shown");
     });
 
-    it("uses the default limits for invalid ones", async () => {
+    it("uses the default row limit for an invalid one", async () => {
       const provider = stubProvider({ [COUNTS]: "h\n1\n2\n" });
       const el = await render(tableSchema, COUNTS, provider, {
         maxRows: Number.NaN,
-        maxColumns: -1,
-        maxBytes: Number.NaN,
       });
       await settled(el);
 

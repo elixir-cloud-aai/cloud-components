@@ -23,9 +23,6 @@ import {
 import "@elixir-cloud/design/components/skeleton/index.js";
 
 const DEFAULT_MAX_ROWS = 1000;
-const DEFAULT_MAX_COLUMNS = 100;
-const DEFAULT_MAX_FILES = 50;
-const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 
 type FileEntry = Extract<OutputEntry, { type: "file" }>;
 
@@ -65,12 +62,6 @@ const sameSchemes = (a: unknown, b: unknown): boolean =>
  *   anything other than an array, or no attribute, means the default.
  * @property {number} maxRows - Rows that a table shows at most (attribute
  *   `max-rows`).
- * @property {number} maxColumns - Columns that a table shows at most
- *   (attribute `max-columns`).
- * @property {number} maxFiles - Files of a list, or of files keyed by name,
- *   that are shown at most (attribute `max-files`).
- * @property {number} maxBytes - Bytes of a file that a viewer reads at most
- *   (attribute `max-bytes`).
  *
  * @method reload - Loads the output again, e.g. to retry failed viewers.
  *
@@ -110,15 +101,6 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
 
   @property({ type: Number, attribute: "max-rows" }) maxRows = DEFAULT_MAX_ROWS;
 
-  @property({ type: Number, attribute: "max-columns" }) maxColumns =
-    DEFAULT_MAX_COLUMNS;
-
-  @property({ type: Number, attribute: "max-files" }) maxFiles =
-    DEFAULT_MAX_FILES;
-
-  @property({ type: Number, attribute: "max-bytes" }) maxBytes =
-    DEFAULT_MAX_BYTES;
-
   @state() private entries: OutputEntry[] = [];
   /** Entries left out by `maxFiles` */
   @state() private hiddenEntries = 0;
@@ -134,6 +116,15 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
    * URL, at most
    */
   static loadTimeout = 30000;
+
+  /** Columns that a table shows at most */
+  static maxColumns = 100;
+
+  /** Files of a list, or of files keyed by name, that are shown at most */
+  static maxFiles = 50;
+
+  /** Bytes of a file that a viewer reads at most */
+  static maxBytes = 5 * 1024 * 1024;
 
   /** Table cells that all tables of the element show together at most */
   static maxCells = 200000;
@@ -166,10 +157,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       changed.has("value") ||
       changed.has("provider") ||
       changed.has("allowedSchemes") ||
-      changed.has("maxRows") ||
-      changed.has("maxColumns") ||
-      changed.has("maxFiles") ||
-      changed.has("maxBytes")
+      changed.has("maxRows")
     ) {
       this.load();
     }
@@ -225,16 +213,16 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
    * sets equal but new objects on every render).
    */
   private load(): void {
-    const maxFiles = ECCClientGa4ghWesRunOutput.limit(
-      this.maxFiles,
-      DEFAULT_MAX_FILES
+    const { entries, total } = outputEntries(
+      this.schema,
+      this.value,
+      ECCClientGa4ghWesRunOutput.maxFiles
     );
-    const { entries, total } = outputEntries(this.schema, this.value, maxFiles);
     const key = JSON.stringify({
       entries,
       total,
       schemes: this.schemes,
-      limits: [this.maxRows, this.maxColumns, this.maxFiles, this.maxBytes],
+      maxRows: this.maxRows,
     });
     if (
       this.loads &&
@@ -333,10 +321,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     provider: WesOutputProvider,
     signal: AbortSignal
   ): Promise<View> {
-    const maxBytes = ECCClientGa4ghWesRunOutput.limit(
-      this.maxBytes,
-      DEFAULT_MAX_BYTES
-    );
+    const { maxBytes } = ECCClientGa4ghWesRunOutput;
     const tooLarge: View = {
       status: "error",
       message: `the file is too large to show (more than ${maxBytes} bytes)`,
@@ -366,7 +351,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       complete,
       delimiterFor(fileOf(entry.schema).mediaType, entry.uri, complete),
       ECCClientGa4ghWesRunOutput.limit(this.maxRows, DEFAULT_MAX_ROWS),
-      ECCClientGa4ghWesRunOutput.limit(this.maxColumns, DEFAULT_MAX_COLUMNS)
+      ECCClientGa4ghWesRunOutput.maxColumns
     );
     // A budget for all tables, so that many files can't add up
     const width = Math.max(1, table.header.length);
