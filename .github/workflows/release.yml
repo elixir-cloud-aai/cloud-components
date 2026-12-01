@@ -131,7 +131,7 @@ jobs:
       # the Contributing page of the documentation), the tags and the
       # existing releases, before anything is published
       - name: Check the release notes
-        uses: elixir-cloud-aai/.github/actions/publish-release@31f22fccc1f3c597ed7c1d1f75b2f85522155348 # v1.1.0
+        uses: elixir-cloud-aai/.github/actions/publish-release@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
         with:
           notes: docs/releases/${{ steps.version.outputs.version }}.md
           commit: ${{ github.sha }}
@@ -300,7 +300,7 @@ jobs:
           persist-credentials: false
 
       - name: Create release
-        uses: elixir-cloud-aai/.github/actions/publish-release@31f22fccc1f3c597ed7c1d1f75b2f85522155348 # v1.1.0
+        uses: elixir-cloud-aai/.github/actions/publish-release@bf3840c9c072aaf37d6cafe199aaa1994087d1ef # v1.2.0
         with:
           notes: docs/releases/${{ needs.prepare.outputs.version }}.md
           commit: ${{ github.sha }}
