@@ -1,0 +1,31 @@
+import { Callout } from 'nextra/components'
+
+# I/O Schemas
+
+The WES components understand the [GA4GH IO Schema Profile](https://github.com/elixir-cloud-aai/ga4gh-io-schema) ([docs](https://ga4gh-io-schema.readthedocs.io/en/latest/)): JSON Schema 2020-12 with `x-ga4gh-*` keywords that describe the inputs and outputs of a workflow, for example to render input forms and to show outputs.
+
+## Profile version
+
+The package supports version **0.3.0** of the profile, pinned at commit [`2c3dc49`](https://github.com/elixir-cloud-aai/ga4gh-io-schema/tree/2c3dc49ad89f0a556272f160369a2a2d7a21dac3). Its meta-schema and vocabularies are bundled with the package; `scripts/sync-io-schema.mjs` in the package copies them, the conformance suite and the example schemas from a checkout of the profile's repository at the pinned commit.
+
+## Checks
+
+Before a component uses an IO schema, it checks it **offline**, as the profile asks:
+
+1. `$schema` must name the profile's meta-schema.
+2. The schema must pass the meta-schema, with formats asserted.
+3. Every `$ref` must resolve within the schema. Nothing is fetched over the network: a schema that refers to a remote schema is rejected.
+
+Input values are then validated against the schema's `inputs` with the semantics of JSON Schema 2020-12. Failures are reported with the JSON Pointer of the value, the keyword that failed and a message.
+
+The checks pass the profile's conformance suite (every valid case is accepted, every invalid one rejected) and accept the profile's example schemas.
+
+## Validator and Content Security Policy
+
+The checks use [@hyperjump/json-schema](https://github.com/hyperjump-io/json-schema), which doesn't compile schemas into code, so pages that embed the components need **no `'unsafe-eval'`** in their Content Security Policy.
+
+<Callout type="info">
+  hyperjump's settings are global to the page: the package turns off its retrieval of schemas over HTTP(S) and turns on format assertion. Pages that use hyperjump themselves get these settings, too.
+</Callout>
+
+The validator sits behind a small internal interface (`IoSchemaValidator`), so that another library could replace it without changing the components.
