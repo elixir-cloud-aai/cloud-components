@@ -572,6 +572,44 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
     );
   });
 
+  it("reads allowed-schemes from its attribute", async () => {
+    const el = await fixture<ECCClientGa4ghWesIoForm>(
+      html`<ecc-client-ga4gh-wes-io-form
+        allowed-schemes="DRS, https s3"
+      ></ecc-client-ga4gh-wes-io-form>`
+    );
+    expect(el.allowedSchemes).to.deep.equal(["drs", "https", "s3"]);
+  });
+
+  it("starts over from new values", async () => {
+    const el = await render(SCHEMA);
+    await change(el, "/extra", { value: "{oops" });
+    const event = oneEvent(el, "ecc-io-form-changed");
+    el.values = { sample: "S3" };
+    const { detail } = await event;
+    expect(detail.values).to.deep.equal({ sample: "S3" });
+    expect(detail.valid).to.equal(true);
+  });
+
+  it("names controls and buttons for assistive technology", async () => {
+    const el = await render(
+      ioSchema({
+        properties: {
+          mode: { enum: ["a", "b"], title: "Mode" },
+          on: { type: "boolean", title: "On" },
+          list: { type: "array", items: { type: "string" }, title: "List" },
+        },
+      })
+    );
+    expect(control(el, "/mode").getAttribute("aria-label")).to.equal("Mode");
+    expect(control(el, "/on").getAttribute("aria-label")).to.equal("On");
+    expect(
+      root(el)
+        .querySelector('[data-list="/list"] > [data-add]')
+        ?.getAttribute("aria-label")
+    ).to.equal("Add an item to List");
+  });
+
   describe("widgets", () => {
     const WIDGETS = ioSchema({
       properties: {

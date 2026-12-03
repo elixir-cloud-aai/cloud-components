@@ -670,6 +670,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       class="flex items-center gap-2 text-xs text-muted-foreground"
     >
       <ecc-utils-design-checkbox
+        aria-label=${`No value (null) for ${field.title}`}
         data-null=${field.pointer}
         .checked=${isNull}
         @ecc-input-changed=${(e: CustomEvent) => {
@@ -694,6 +695,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         return html`<label class="flex items-center gap-2 text-sm font-medium">
           <ecc-utils-design-checkbox
             id=${id}
+            aria-label=${field.title}
             data-pointer=${field.pointer}
             .checked=${value === true}
             ?invalid=${invalid}
@@ -895,7 +897,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           <button
             type="button"
             class="mt-6 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
-            aria-label=${`Remove ${item.title}`}
+            aria-label=${`Remove ${item.title} of ${field.title}`}
             data-remove
             ?disabled=${!canRemove}
             @click=${() => {
@@ -913,6 +915,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         type="button"
         class="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted disabled:opacity-50"
         data-add
+        aria-label=${`Add an item to ${field.title}`}
         ?disabled=${!canAdd}
         @click=${() => {
           const current = Array.isArray(list) ? list : [];
@@ -988,7 +991,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         @ecc-input-changed=${(e: CustomEvent) =>
           this.setValue(field, parseNumber(String(e.detail.value)))}
       ></ecc-utils-design-input>
-      <span class="w-16 text-right font-mono text-xs" data-slider-value
+      <span
+        class="w-16 text-right font-mono text-xs"
+        aria-live="polite"
+        data-slider-value
         >${typeof value === "number" ? value : "(not set)"}</span
       >
     </div>`;
@@ -1008,6 +1014,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       : [];
     return html`<ecc-utils-design-multi-select
       id=${id}
+      aria-label=${field.title}
       data-pointer=${field.pointer}
       .value=${chosen}
       ?invalid=${invalid}
@@ -1046,7 +1053,12 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         invalid,
         (text) => (text === "" ? undefined : text)
       )}
-      <div class="flex flex-wrap gap-1" data-suggestions>
+      <div
+        class="flex flex-wrap gap-1"
+        role="group"
+        aria-label=${`Suggestions for ${field.title}`}
+        data-suggestions
+      >
         ${examples.map(
           (example) =>
             html`<button
@@ -1072,6 +1084,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     );
     return html`<ecc-utils-design-select
       id=${id}
+      aria-label=${field.title}
       data-pointer=${field.pointer}
       .value=${index === -1 ? "" : String(index)}
       ?invalid=${invalid}

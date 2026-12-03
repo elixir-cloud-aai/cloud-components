@@ -40,7 +40,7 @@ The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflo
 |--------|---------|
 | `text`, `number`, `checkbox`, `date-picker`, `time-picker`, `datetime-picker` | As above |
 | `textarea` | Text area |
-| `slider` | Slider within the bounds, in steps of `multipleOf` |
+| `slider` | Slider within the bounds, in steps of `multipleOf` (else 1 for integers, any step for numbers) |
 | `dropdown`, `radio` | Dropdown (radio buttons are rendered as a dropdown for now) |
 | `dropdown` or `tags` on an array with `items.enum` | Multiple choice |
 | `tags` on an array of strings | One tag per line |
@@ -50,7 +50,7 @@ The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflo
 
    File references (`x-ga4gh-file`, also as a branch of `anyOf` or `oneOf`) get a text field for a URI or a relative path. Their values are checked by the profile's rules (see [File references](../io-schema#file-references)) against `allowedSchemes`, narrowed by the reference's `schemes`; refused values make the form invalid, and refused defaults aren't prefilled. A picker for DRS or storage is up to the app for now.
 
-   A widget that doesn't fit, a viewer, or a `custom:` widget renders the input by its type. Inputs whose `type` allows `null` get a "No value (null)" checkbox.
+   A widget that doesn't fit, a viewer, or a `custom:` widget renders the input by its type. Inputs whose `type` allows `null` get a "No value (null)" checkbox, which disables the control while it is checked. Required inputs are marked with `*`.
 3. Inputs start from their `default` values; inputs without a value are left out of the values, never sent as `null` or `""`.
 4. Errors show at their input once it was changed, and at all inputs after `reportValidity()`.
 5. A schema's `x-ga4gh-error-message` replaces the validator's messages for failures at its value, once per value; of several, the outermost wins (the input's own over that of a shared definition it refers to). Failures of a property's value use the property's message; a missing property uses the message of its object.
@@ -121,7 +121,7 @@ The preview renders example schemas of the IO Schema profile and shows what the 
 |----------|-----------|------|---------|-------------|
 | `schema` | | `object` | `undefined` | The IO schema of the workflow. |
 | `values` | | `object` | `undefined` | Values to start from instead of the defaults. |
-| `allowedSchemes` | `allowed-schemes` | `string[]` | `["drs", "https"]` | URI schemes that file references and links in descriptions may have. |
+| `allowedSchemes` | `allowed-schemes` | `string[]` | `["drs", "https"]` | URI schemes that file references and links in descriptions may have; the attribute takes them separated by spaces or commas, in any case. Changing it checks the values again (defaults refused at load stay out). |
 | `inputValues` | | `object` | | The current values (read only, a copy). |
 
 ## Methods
