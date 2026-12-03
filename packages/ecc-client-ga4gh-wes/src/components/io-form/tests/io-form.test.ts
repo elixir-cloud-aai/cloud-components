@@ -283,6 +283,32 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
     expect(root(el).querySelector('[data-pointer="/only"]')).to.not.equal(null);
   });
 
+  it("shows a missing required input named like a built-in at the input", async () => {
+    const el = await render(
+      ioSchema({
+        properties: { constructor: { type: "string" } },
+        required: ["constructor"],
+      })
+    );
+    el.reportValidity();
+    await el.updateComplete;
+    const field = root(el).querySelector('[data-field="/constructor"]');
+    expect(field?.querySelector("[data-error]")?.textContent).to.contain(
+      "required"
+    );
+    const result = await change(el, "/constructor", { value: "v" });
+    expect(result.valid).to.equal(true);
+  });
+
+  it("gives every control its own id", async () => {
+    const el = await render(
+      ioSchema({
+        properties: { "a b": { type: "string" }, a_b: { type: "string" } },
+      })
+    );
+    expect(control(el, "/a b").id).to.not.equal(control(el, "/a_b").id);
+  });
+
   describe("widgets", () => {
     const WIDGETS = ioSchema({
       properties: {

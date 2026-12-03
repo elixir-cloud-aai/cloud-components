@@ -255,3 +255,60 @@ describe("controlOf (widgets)", () => {
     expect(controlOf(own, resolved)).to.equal("number");
   });
 });
+
+describe("describeInputs (limits)", () => {
+  it("stops at a schema that refers to itself twice", () => {
+    const fields = describeInputs(
+      doc(
+        { properties: { tree: { $ref: "#/$defs/n" } } },
+        {
+          $defs: {
+            n: {
+              type: "object",
+              properties: {
+                l: { $ref: "#/$defs/n" },
+                r: { $ref: "#/$defs/n" },
+              },
+            },
+          },
+        }
+      )
+    );
+    const all = [...allFields(fields)];
+    expect(all.length).to.equal(3);
+    expect(all.slice(1).map((f) => f.control)).to.deep.equal(["json", "json"]);
+  });
+
+  it("caps the number of fields", () => {
+    const wide = Object.fromEntries(
+      Array.from({ length: 60 }, (_, i) => [`p${i}`, { $ref: "#/$defs/row" }])
+    );
+    const row = Object.fromEntries(
+      Array.from({ length: 60 }, (_, i) => [`c${i}`, { type: "string" }])
+    );
+    const fields = describeInputs(
+      doc(
+        { properties: wide },
+        { $defs: { row: { type: "object", properties: row } } }
+      )
+    );
+    // Expanded groups stop at 1000 fields; the 60 inputs are always listed
+    expect([...allFields(fields)].length).to.be.at.most(1060);
+  });
+
+  it("doesn't follow references inside embedded resources", () => {
+    const fields = describeInputs({
+      type: "object",
+      $defs: { t: { type: "string", enum: ["x", "y"] } },
+      properties: {
+        inputs: {
+          $id: "https://e.example/inputs",
+          type: "object",
+          $defs: { t: { type: "integer" } },
+          properties: { n: { $ref: "#/$defs/t" } },
+        },
+      },
+    });
+    expect(fields[0].control).to.equal("json");
+  });
+});

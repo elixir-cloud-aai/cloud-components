@@ -317,7 +317,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           if (
             parent === error.pointer &&
             field.required &&
-            !(isObject(object) && field.name in object) &&
+            !(
+              isObject(object) &&
+              Object.prototype.hasOwnProperty.call(object, field.name)
+            ) &&
             pointers.has(field.pointer)
           ) {
             add(field.pointer, "This input is required.");
@@ -417,7 +420,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     const fieldMessages = this.shows(field.pointer)
       ? messages.get(field.pointer) ?? []
       : [];
-    const id = `input${field.pointer.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+    const id = `input${field.pointer.replace(
+      /[^A-Za-z0-9-]/g,
+      (c) => `_${c.charCodeAt(0).toString(16)}_`
+    )}`;
     if (field.control === "group") {
       return html`<fieldset
         class="space-y-4 rounded-md border border-border p-4"

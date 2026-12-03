@@ -39,6 +39,13 @@ describe("setAt", () => {
     });
   });
 
+  it("sets inputs named constructor or prototype", () => {
+    expect(setAt({}, ["constructor"], "v")).to.deep.equal({ constructor: "v" });
+    expect(setAt({}, ["prototype", "a"], 1)).to.deep.equal({
+      prototype: { a: 1 },
+    });
+  });
+
   it("ignores prototype keys", () => {
     const result = setAt({}, ["__proto__", "polluted"], 1) as Record<
       string,

@@ -62,6 +62,15 @@ export interface Field {
 
 const MAX_DEPTH = 32;
 
+/** Fields that a form describes at most; deeper inputs become JSON */
+const MAX_FIELDS = 1000;
+
+/** State of one walk over the inputs */
+interface Walk {
+  /** Fields described so far */
+  count: number;
+}
+
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -275,6 +284,9 @@ const titleOf = (schema: Schema, name: string) =>
  * @param path - Path of its value.
  * @param required - Whether the enclosing object requires it.
  * @param depth - Nesting depth, to stop at cycles.
+ * @param refs - References followed on the way, to stop at cycles.
+ * @param inResource - Whether the input is in an embedded resource.
+ * @param walk - State of the walk.
  */
 export function describeField(
   document: Schema,
@@ -282,13 +294,39 @@ export function describeField(
   name: string,
   path: Path,
   required: boolean,
-  depth = 0
+  depth = 0,
+  refs: readonly string[] = [],
+  inResource = false,
+  walk: Walk = { count: 0 }
 ): Field {
+  // eslint-disable-next-line no-param-reassign
+  walk.count += 1;
   const own = isObject(ownSchema) ? ownSchema : {};
-  const schema = resolve(document, own);
+  const inner = inResource || typeof own.$id === "string";
+  const ref = typeof own.$ref === "string" ? own.$ref : undefined;
+  const cyclic = ref !== undefined && refs.includes(ref);
+  const followed = ref !== undefined && !inner && !cyclic;
+  let schema: Schema = own;
+  if (followed) schema = resolve(document, own);
+  else if (ref !== undefined) {
+    schema = { ...own };
+    delete schema.$ref;
+  }
   const { type, nullable } = typeOf(schema);
-  let control = controlOf(own, schema);
-  if (control === "group" && depth >= MAX_DEPTH) control = "json";
+  let control =
+    cyclic || (ref !== undefined && !followed)
+      ? "json"
+      : controlOf(own, schema);
+  if (
+    control === "group" &&
+    (depth >= MAX_DEPTH ||
+      walk.count +
+        Object.keys(isObject(schema.properties) ? schema.properties : {})
+          .length >
+        MAX_FIELDS)
+  ) {
+    control = "json";
+  }
   const field: Field = {
     name,
     path,
@@ -304,7 +342,15 @@ export function describeField(
     children: [],
   };
   if (control === "group") {
-    field.children = describeProperties(document, schema, path, depth + 1);
+    field.children = describeProperties(
+      document,
+      schema,
+      path,
+      depth + 1,
+      ref === undefined ? refs : [...refs, ref],
+      inner,
+      walk
+    );
   }
   return field;
 }
@@ -314,7 +360,10 @@ export function describeProperties(
   document: Schema,
   schema: Schema,
   path: Path,
-  depth = 0
+  depth = 0,
+  refs: readonly string[] = [],
+  inResource = false,
+  walk: Walk = { count: 0 }
 ): Field[] {
   const properties = isObject(schema.properties) ? schema.properties : {};
   const required = Array.isArray(schema.required) ? schema.required : [];
@@ -325,7 +374,10 @@ export function describeProperties(
       name,
       [...path, name],
       required.includes(name),
-      depth
+      depth,
+      refs,
+      inResource,
+      walk
     )
   );
 }
@@ -338,6 +390,14 @@ export function inputsSchema(document: Schema): Schema {
 
 /** Describes the inputs of an IO schema. */
 export function describeInputs(document: Schema): Field[] {
+  const properties = isObject(document.properties) ? document.properties : {};
+  const inputs = isObject(properties.inputs) ? properties.inputs : {};
+  if (typeof inputs.$id === "string") {
+    // An embedded resource: its references resolve against its own $id
+    const own = { ...inputs };
+    delete own.$ref;
+    return describeProperties(document, own, [], 0, [], true);
+  }
   return describeProperties(document, inputsSchema(document), []);
 }
 

@@ -7,7 +7,8 @@
 /** A path of property names and array indexes into the values. */
 export type Path = readonly (string | number)[];
 
-const UNSAFE_KEYS = ["__proto__", "constructor", "prototype"];
+/** Keys that would set the prototype of the plain objects built here */
+const UNSAFE_KEYS = ["__proto__"];
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -29,7 +30,7 @@ export function getAt(values: unknown, path: Path): unknown {
 /**
  * A copy of the values with the value at a path set; `undefined` leaves it
  * out (an array item is removed), and objects that become empty on the way
- * are left out too. Keys such as `__proto__` are ignored.
+ * are left out too. `__proto__` is ignored.
  */
 export function setAt(
   values: unknown,
