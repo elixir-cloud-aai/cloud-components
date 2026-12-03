@@ -45,6 +45,8 @@ The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflo
 | `switch` | Checkbox (for now) |
 | `color-picker` | Colour picker, giving `#rrggbb` in lowercase |
 
+   File references (`x-ga4gh-file`, also as a branch of `anyOf` or `oneOf`) get a text field for a URI or a relative path. Their values are checked by the profile's rules (see [File references](../io-schema#file-references)) against `allowedSchemes`, narrowed by the reference's `schemes`; refused values make the form invalid, and refused defaults aren't prefilled. A picker for DRS or storage is up to the app for now.
+
    A widget that doesn't fit, a viewer, or a `custom:` widget renders the input by its type. Inputs whose `type` allows `null` get a "No value (null)" checkbox.
 3. Inputs start from their `default` values; inputs without a value are left out of the values, never sent as `null` or `""`.
 4. Errors show at their input once it was changed, and at all inputs after `reportValidity()`.

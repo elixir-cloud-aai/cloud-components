@@ -309,6 +309,76 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
     expect(control(el, "/a b").id).to.not.equal(control(el, "/a_b").id);
   });
 
+  describe("file references", () => {
+    const FILES = ioSchema({
+      properties: {
+        reads: {
+          type: "string",
+          "x-ga4gh-file": { kind: "file", schemes: ["drs", "https"] },
+          default: "drs://example.org/abc",
+        },
+        any: { type: "string", "x-ga4gh-file": { kind: "file" } },
+        bad: {
+          type: "string",
+          "x-ga4gh-file": { kind: "file" },
+          default: "file:///etc/passwd",
+        },
+        dir: {
+          type: "string",
+          "x-ga4gh-file": { kind: "directory" },
+          "x-ga4gh-ui-widget": "directory-picker",
+        },
+        union: {
+          anyOf: [
+            { type: "string", "x-ga4gh-file": { kind: "file" } },
+            { type: "string" },
+          ],
+        },
+      },
+    });
+
+    it("renders file references and unions with a file as file fields", async () => {
+      const el = await render(FILES);
+      expect(control(el, "/reads").dataset.file).to.equal("file");
+      expect(control(el, "/dir").dataset.file).to.equal("directory");
+      expect(control(el, "/union").dataset.file).to.equal("file");
+    });
+
+    it("prefills allowed defaults only", async () => {
+      const el = await render(FILES);
+      expect(el.inputValues).to.deep.equal({ reads: "drs://example.org/abc" });
+    });
+
+    it("refuses values by the file reference rules", async () => {
+      const el = await render(FILES);
+      let result = await change(el, "/any", {
+        value: ["javascript", "alert(1)"].join(":"),
+      });
+      expect(result.valid).to.equal(false);
+      expect(result.errors.map((e) => e.pointer)).to.include("/any");
+      result = await change(el, "/any", { value: "data/../../etc" });
+      expect(result.valid).to.equal(false);
+      result = await change(el, "/any", { value: "data/reads.fq" });
+      expect(result.valid).to.equal(true);
+      result = await change(el, "/reads", { value: "data/reads.fq" });
+      expect(result.valid).to.equal(false);
+      result = await change(el, "/reads", { value: "s3://bucket/x" });
+      expect(result.valid).to.equal(false);
+      result = await change(el, "/union", { value: "~/x" });
+      expect(result.valid).to.equal(false);
+    });
+
+    it("follows the deployment's allow-list", async () => {
+      const el = await render(FILES);
+      let result = await change(el, "/any", { value: "s3://bucket/x" });
+      expect(result.valid).to.equal(false);
+      const event = oneEvent(el, "ecc-io-form-changed");
+      el.allowedSchemes = ["drs", "https", "s3"];
+      result = (await event).detail;
+      expect(result.valid).to.equal(true);
+    });
+  });
+
   describe("widgets", () => {
     const WIDGETS = ioSchema({
       properties: {

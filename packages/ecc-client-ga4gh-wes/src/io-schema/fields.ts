@@ -32,7 +32,8 @@ export type ControlKind =
   | "multiselect"
   | "typeahead"
   | "color"
-  | "tags";
+  | "tags"
+  | "file";
 
 /** One input of the form. */
 export interface Field {
@@ -58,6 +59,11 @@ export interface Field {
   choices?: unknown[];
   /** The fields of an object */
   children: Field[];
+  /**
+   * The `x-ga4gh-file` annotation of a file reference, also of the file
+   * branch of an `anyOf`/`oneOf` union (e.g. CWL's `[File, string]`)
+   */
+  file?: Record<string, unknown>;
 }
 
 const MAX_DEPTH = 32;
@@ -167,6 +173,7 @@ export function controlByType(schema: Schema): ControlKind {
     case "number":
       return "number";
     case "string":
+      if (isObject(schema["x-ga4gh-file"])) return "file";
       if (schema.format === "date") return "date";
       if (schema.format === "time") return "time";
       if (schema.format === "date-time") return "datetime";
@@ -250,9 +257,11 @@ function widgetControl(widget: string, own: Schema): ControlKind | undefined {
       if (!items.strings) return undefined;
       return items.choices ? "multiselect" : "tags";
     }
+    case "file-picker":
+    case "directory-picker":
+      return isObject(own["x-ga4gh-file"]) ? "file" : undefined;
     default:
-      // File pickers come with file references; viewers, custom and unknown
-      // widgets render by type
+      // Viewers, custom and unknown widgets render by type
       return undefined;
   }
 }
@@ -269,6 +278,29 @@ export function controlOf(own: Schema, schema: Schema): ControlKind {
     if (control) return control;
   }
   return controlByType(schema);
+}
+
+/**
+ * The file reference annotation of a schema: its own `x-ga4gh-file`, or
+ * that of a branch of `anyOf`/`oneOf` (after local references).
+ */
+export function fileAnnotation(
+  document: Schema,
+  schema: Schema
+): Record<string, unknown> | undefined {
+  if (isObject(schema["x-ga4gh-file"])) return schema["x-ga4gh-file"];
+  for (const keyword of ["anyOf", "oneOf"]) {
+    const branches = schema[keyword];
+    if (Array.isArray(branches)) {
+      for (const branch of branches) {
+        const resolved = resolve(document, branch);
+        if (isObject(resolved["x-ga4gh-file"])) {
+          return resolved["x-ga4gh-file"];
+        }
+      }
+    }
+  }
+  return undefined;
 }
 
 /** The title of an input: its `title`, else its name. */
@@ -327,10 +359,22 @@ export function describeField(
   ) {
     control = "json";
   }
+  // File references are edited as files, whatever widget they carry;
+  // unions with a file branch too
+  let file: Record<string, unknown> | undefined;
+  if (!cyclic && (ref === undefined || followed)) {
+    file = fileAnnotation(document, schema);
+    if (file && (isObject(schema["x-ga4gh-file"]) || control === "json")) {
+      control = "file";
+    } else {
+      file = undefined;
+    }
+  }
   const field: Field = {
     name,
     path,
     pointer: toPointer(path),
+    file,
     schema,
     ownSchema: own,
     title: titleOf(schema, name),

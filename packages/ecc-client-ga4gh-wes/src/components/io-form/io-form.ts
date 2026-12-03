@@ -22,7 +22,10 @@ import {
   toDateTimeInput,
   toTimeInput,
 } from "../../io-schema/values.js";
-import { DEFAULT_ALLOWED_SCHEMES } from "../../io-schema/files.js";
+import {
+  checkFileValue,
+  DEFAULT_ALLOWED_SCHEMES,
+} from "../../io-schema/files.js";
 import { parsePointer } from "../../io-schema/pointer.js";
 import { descriptionTemplate } from "../../io-schema/descriptions.js";
 import "@elixir-cloud/design/components/input/index.js";
@@ -177,6 +180,12 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
   protected willUpdate(changed: PropertyValues<this>): void {
     if (changed.has("schema")) {
       this.load();
+    } else if (
+      changed.has("allowedSchemes") &&
+      !changed.has("values") &&
+      this.status === "ready"
+    ) {
+      this.revalidate();
     } else if (changed.has("values") && this.status === "ready") {
       this.current = deepCopy(this.values) ?? {};
       this.localErrors = new Map();
@@ -232,12 +241,48 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       const value = defaultOf(field);
       if (value !== undefined) values = setAt(values, field.path, value);
     }
+    // Defaults of file references that the checks refuse aren't prefilled
+    for (const field of this.fileFields()) {
+      const value = getAt(values, field.path);
+      if (typeof value === "string" && this.fileProblem(field, value)) {
+        values = setAt(values, field.path, undefined);
+      }
+    }
     return isObject(values) ? values : {};
+  }
+
+  private fileFields(): Field[] {
+    return [...allFields(this.fields)].filter((field) => field.file);
+  }
+
+  /** Why a file reference value is refused, or `null`. */
+  private fileProblem(field: Field, value: string): string | null {
+    return checkFileValue(field.file ?? {}, value, this.allowedSchemes);
+  }
+
+  /** Failures of file reference values, which JSON Schema can't check. */
+  private fileErrors(): ValidationError[] {
+    const errors: ValidationError[] = [];
+    for (const field of this.fileFields()) {
+      const value = getAt(this.current, field.path);
+      if (typeof value === "string") {
+        const problem = this.fileProblem(field, value);
+        if (problem) {
+          errors.push({
+            pointer: field.pointer,
+            keyword: "x-ga4gh-file",
+            schemaPointer: "",
+            message: problem,
+          });
+        }
+      }
+    }
+    return errors;
   }
 
   private revalidate(): void {
     const result = this.validateInputs?.(this.current);
-    this.errors = result?.errors ?? [];
+    this.errors = [...(result?.errors ?? []), ...this.fileErrors()];
     this.dispatchEvent(
       new CustomEvent<IoFormChange>("ecc-io-form-changed", {
         detail: {
@@ -570,6 +615,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         ></ecc-utils-design-textarea>`;
       case "slider":
         return this.renderSlider(field, id, value, invalid);
+      case "file":
+        return this.renderFile(field, id, value, invalid);
       case "multiselect":
         return this.renderMultiSelect(field, id, value, invalid);
       case "typeahead":
@@ -641,6 +688,40 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       ?invalid=${invalid}
       @ecc-input-changed=${(e: CustomEvent) =>
         this.setValue(field, parse(String(e.detail.value)))}
+    ></ecc-utils-design-input>`;
+  }
+
+  private renderFile(
+    field: Field,
+    id: string,
+    value: unknown,
+    invalid: boolean
+  ) {
+    const declared = Array.isArray(field.file?.schemes)
+      ? (field.file?.schemes as unknown[]).map(String)
+      : undefined;
+    const schemes = this.allowedSchemes.filter(
+      (scheme) => !declared || declared.includes(scheme)
+    );
+    const kind = field.file?.kind === "directory" ? "directory" : "file";
+    const placeholder = [
+      ...schemes.map((scheme) => `${scheme}://...`),
+      ...(declared ? [] : ["relative/path"]),
+    ].join(" or ");
+    return html`<ecc-utils-design-input
+      id=${id}
+      data-pointer=${field.pointer}
+      data-file=${kind}
+      type="text"
+      .label=${field.title}
+      placeholder=${placeholder}
+      .value=${textOf(value)}
+      ?invalid=${invalid}
+      ?disabled=${value === null}
+      @ecc-input-changed=${(e: CustomEvent) => {
+        const text = String(e.detail.value).trim();
+        this.setValue(field, text === "" ? undefined : text);
+      }}
     ></ecc-utils-design-input>`;
   }
 
