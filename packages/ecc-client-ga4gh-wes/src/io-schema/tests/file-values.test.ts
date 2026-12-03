@@ -29,8 +29,8 @@ describe("fileValueErrors", () => {
 
   it("checks unions by every file branch, in any order", () => {
     for (const anyOf of [
-      [FILE, { type: "string" }],
-      [{ type: "string" }, FILE],
+      [FILE, { type: "integer" }],
+      [{ type: "integer" }, FILE],
     ]) {
       expect(
         pointers({ properties: { u: { anyOf } } }, { u: BAD })
@@ -40,12 +40,92 @@ describe("fileValueErrors", () => {
       pointers(
         {
           properties: {
-            l: { type: "array", items: { oneOf: [{ type: "string" }, FILE] } },
+            l: { type: "array", items: { oneOf: [{ type: "number" }, FILE] } },
           },
         },
         { l: ["drs://h/1", BAD] }
       )
     ).to.deep.equal(["/l/1"]);
+  });
+
+  it("leaves strings that a branch without a file reference takes", () => {
+    const preset = {
+      anyOf: [
+        { type: "string", enum: ["GRCh38"] },
+        {
+          type: "string",
+          "x-ga4gh-file": { kind: "file", schemes: ["https"] },
+        },
+      ],
+    };
+    const schema = {
+      properties: {
+        g: preset,
+        text: { anyOf: [FILE, { type: "string" }] },
+        p: { anyOf: [FILE, { type: "string", pattern: "^[a-z]+$" }] },
+      },
+    };
+    expect(
+      pointers(schema, { g: "GRCh38", text: " ../x", p: "abc" })
+    ).to.deep.equal([]);
+    expect(pointers(schema, { g: "x/y", p: BAD })).to.deep.equal(["/g", "/p"]);
+  });
+
+  it("checks conditional, dependent, unevaluated and contains schemas", () => {
+    expect(
+      pointers(
+        {
+          properties: {
+            m: { type: "object", unevaluatedProperties: FILE },
+            c: { if: { required: ["k"] }, then: { properties: { f: FILE } } },
+            d: { dependentSchemas: { k: { properties: { f: FILE } } } },
+            u: { type: "array", unevaluatedItems: FILE },
+            h: { type: "array", contains: FILE },
+          },
+        },
+        {
+          m: { x: BAD },
+          c: { k: 1, f: BAD },
+          d: { k: 1, f: BAD },
+          u: [BAD],
+          h: [BAD],
+        }
+      )
+    ).to.deep.equal(["/m/x", "/c/f", "/d/f", "/u/0", "/h/0"]);
+  });
+
+  it("walks references that branch twice in linear time", () => {
+    const $defs: Record<string, unknown> = Object.fromEntries(
+      Array.from({ length: 40 }, (_, i) => [
+        `l${i}`,
+        {
+          allOf: [{ $ref: `#/$defs/l${i + 1}` }, { $ref: `#/$defs/l${i + 1}` }],
+        },
+      ])
+    );
+    $defs.l40 = FILE;
+    const started = Date.now();
+    expect(
+      pointers(
+        { properties: { a: { $ref: "#/$defs/l0" } } },
+        { a: BAD },
+        { $defs }
+      )
+    ).to.deep.equal(["/a"]);
+    expect(Date.now() - started).to.be.below(1000);
+  });
+
+  it("refuses values nested too deeply to check", () => {
+    let value: unknown = "x";
+    for (let i = 0; i < 70; i += 1) value = { n: value };
+    const document = {
+      $defs: {
+        node: { type: "object", properties: { n: { $ref: "#/$defs/node" } } },
+      },
+    };
+    const errors = fileValueErrors(document, { $ref: "#/$defs/node" }, value);
+    expect(errors.length).to.equal(1);
+    expect(errors[0].message).to.contain("nested too deeply");
   });
 
   it("checks tags, tuples and maps of file references", () => {

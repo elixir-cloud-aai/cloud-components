@@ -259,7 +259,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       if (value !== undefined) values = setAt(values, field.path, value);
     }
     // Defaults of file references that the checks refuse aren't prefilled
-    for (const error of this.fileValueErrors(values)) {
+    // Last first, so that removing a list item doesn't shift later ones
+    for (const error of this.fileValueErrors(values).reverse()) {
       values = setAt(values, error.path, undefined);
     }
     return isObject(values) ? values : {};

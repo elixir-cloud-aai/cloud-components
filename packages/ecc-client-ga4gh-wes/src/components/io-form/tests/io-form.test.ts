@@ -331,8 +331,13 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
         union: {
           anyOf: [
             { type: "string", "x-ga4gh-file": { kind: "file" } },
-            { type: "string" },
+            { type: "integer" },
           ],
+        },
+        tags: {
+          type: "array",
+          items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+          default: ["file:///a", "file:///b", "data/ok.txt"],
         },
       },
     });
@@ -346,7 +351,10 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
 
     it("prefills allowed defaults only", async () => {
       const el = await render(FILES);
-      expect(el.inputValues).to.deep.equal({ reads: "drs://example.org/abc" });
+      expect(el.inputValues).to.deep.equal({
+        reads: "drs://example.org/abc",
+        tags: ["data/ok.txt"],
+      });
     });
 
     it("refuses values by the file reference rules", async () => {
