@@ -1,0 +1,121 @@
+import { Callout, Tabs } from 'nextra/components'
+import ComponentName from '@/components/common/ComponentName'
+import IoFormPreview from '@/components/packages/wes/IoFormPreview'
+
+# EccClientGa4ghWesIoForm Component
+
+<ComponentName
+  tagName='ecc-client-ga4gh-wes-io-form'
+  reactTagName='ECCClientGa4ghWesIoForm'
+  version='2.0.0-alpha.52'
+/>
+
+<Callout type="info">
+  A proposal (cloud-components#444): the element, its event and the libraries behind it may still change.
+</Callout>
+
+## Overview
+
+The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflow from its [GA4GH IO Schema](https://github.com/elixir-cloud-aai/ga4gh-io-schema) (version 0.3.0, commit [`2c3dc49`](https://github.com/elixir-cloud-aai/ga4gh-io-schema/tree/2c3dc49ad89f0a556272f160369a2a2d7a21dac3)). It renders the `inputs` of the schema, validates the values in the browser and emits them; the app submits them, e.g. as `workflow_params` of a WES run.
+
+1. The schema is checked offline against the profile (see [I/O Schemas](../io-schema)). A schema that doesn't conform shows its errors, with the JSON Pointer of each, and no form.
+2. Each input gets a control by its `type`, `format` and `enum`:
+
+| Input | Control |
+|-------|---------|
+| `string` | Text field |
+| `string` with `format` `date`, `time` or `date-time` | Date, time or date-and-time picker |
+| `integer`, `number` | Text field that gives a number |
+| `boolean` | Checkbox |
+| `enum` or `const` (any type) | Dropdown |
+| `object` with `properties` | A group with a field per property, at any depth |
+| Anything else | JSON text area |
+
+3. Inputs start from their `default` values; inputs without a value are left out of the values, never sent as `null` or `""`.
+4. Errors show at their input once it was changed, and at all inputs after `reportValidity()`.
+
+Values follow the profile's widget table: a time is an RFC 3339 `full-time` with the offset of the browser's time zone (`14:30:00+01:00`), a date-time is in UTC (`2026-12-14T09:15:00Z`). Text that isn't a number is kept, so that the error says what is wrong.
+
+## Security
+
+Schemas are treated as untrusted: titles, descriptions and choices are shown as text, never as markup. Descriptions with `x-ga4gh-description-format: markdown` are shown as plain text unless the app switches Markdown on (see [Descriptions](../io-schema#descriptions)).
+
+## Usage
+
+The preview renders example schemas of the IO Schema profile and shows what the form emits.
+
+<Tabs items={['Preview', 'React', 'HTML']}>
+  <Tabs.Tab>
+    <IoFormPreview />
+  </Tabs.Tab>
+
+  <Tabs.Tab>
+    ```tsx showLineNumbers copy filename="io-form.tsx"
+    import React, { useState } from 'react';
+    import { ECCClientGa4ghWesIoForm } from '@elixir-cloud/wes/react';
+
+    export default function IoForm({ schema }: { schema: object }) {
+      const [inputs, setInputs] = useState({ values: {}, valid: false });
+      return (
+        <>
+          <ECCClientGa4ghWesIoForm
+            schema={schema}
+            allowedSchemes={['drs', 'https', 's3']}
+            onEccIoFormChanged={(e) => setInputs(e.detail)}
+          />
+          <button disabled={!inputs.valid}>Run</button>
+        </>
+      );
+    }
+    ```
+  </Tabs.Tab>
+
+  <Tabs.Tab>
+    ```html showLineNumbers copy filename="io-form.html"
+    <!DOCTYPE html>
+    <html lang="en">
+      <head>
+        <script type="module" src="https://esm.sh/@elixir-cloud/wes@2.0.0-alpha.52"></script>
+      </head>
+      <body>
+        <ecc-client-ga4gh-wes-io-form allowed-schemes="drs https s3"></ecc-client-ga4gh-wes-io-form>
+
+        <script type="module">
+          const form = document.querySelector('ecc-client-ga4gh-wes-io-form');
+          form.schema = await (await fetch('ga4gh-io.schema.json')).json();
+          form.addEventListener('ecc-io-form-changed', (e) => {
+            console.log(e.detail.valid, e.detail.values, e.detail.errors);
+          });
+        </script>
+      </body>
+    </html>
+    ```
+  </Tabs.Tab>
+</Tabs>
+
+## Properties
+
+| Property | Attribute | Type | Default | Description |
+|----------|-----------|------|---------|-------------|
+| `schema` | | `object` | `undefined` | The IO schema of the workflow. |
+| `values` | | `object` | `undefined` | Values to start from instead of the defaults. |
+| `allowedSchemes` | `allowed-schemes` | `string[]` | `["drs", "https"]` | URI schemes that file references and links in descriptions may have. |
+| `inputValues` | | `object` | | The current values (read only, a copy). |
+
+## Methods
+
+| Method | Description |
+|--------|-------------|
+| `reportValidity()` | Shows the errors of all inputs and returns whether the values are valid. |
+
+## Events
+
+| Event | Detail | Description |
+|-------|--------|-------------|
+| `ecc-io-form-changed` | `{ values, valid, errors }` | When the schema is loaded and whenever a value changes. `errors` holds `{ pointer, message }`, with JSON Pointers into `values`. |
+
+## CSS Parts
+
+| Part | Description |
+|------|-------------|
+| `base` | The form. |

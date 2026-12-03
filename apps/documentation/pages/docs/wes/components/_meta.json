@@ -2,5 +2,6 @@
   "runs": "Runs",
   "run": "Run",
   "run-output": "Run Output",
-  "run-create": "Run Create"
+  "run-create": "Run Create",
+  "io-form": "I/O Form"
 }

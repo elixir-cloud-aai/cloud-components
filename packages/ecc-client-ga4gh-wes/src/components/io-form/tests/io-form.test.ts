@@ -1,0 +1,299 @@
+/* eslint-disable import/no-extraneous-dependencies */
+import { expect, fixture, html, oneEvent, waitUntil } from "@open-wc/testing";
+import "../index.js";
+import type { ECCClientGa4ghWesIoForm, IoFormChange } from "../io-form.js";
+import { PROFILE_ID } from "../../../io-schema/validator.js";
+import { EXAMPLES } from "../../../io-schema/tests/fixtures/examples.js";
+
+/** An IO schema with the given inputs object. */
+const ioSchema = (
+  inputs: Record<string, unknown>,
+  extra: Record<string, unknown> = {}
+) => ({
+  $schema: PROFILE_ID,
+  type: "object",
+  properties: { inputs: { type: "object", ...inputs } },
+  ...extra,
+});
+
+const SCHEMA = ioSchema({
+  properties: {
+    sample: { type: "string", title: "Sample", pattern: "^S[0-9]+$" },
+    threads: {
+      type: "integer",
+      minimum: 1,
+      maximum: 64,
+      default: 4,
+      description: "CPU threads",
+    },
+    ratio: { type: "number" },
+    paired: { type: "boolean", default: true },
+    mode: { type: "string", enum: ["fast", "exact"], default: "fast" },
+    level: { enum: [1, 2, null] },
+    day: { type: "string", format: "date" },
+    at: { type: "string", format: "time" },
+    when: { type: "string", format: "date-time" },
+    options: {
+      type: "object",
+      title: "Options",
+      properties: { seed: { type: "integer" } },
+    },
+    extra: { type: "object" },
+  },
+  required: ["sample"],
+});
+
+const root = (el: ECCClientGa4ghWesIoForm) => el.shadowRoot as ShadowRoot;
+
+const ready = async (el: ECCClientGa4ghWesIoForm) => {
+  await waitUntil(
+    () => root(el).querySelector("form, [data-schema-errors]"),
+    "the form didn't render",
+    { timeout: 5000 }
+  );
+  await el.updateComplete;
+};
+
+const render = async (schema: unknown, values?: Record<string, unknown>) => {
+  const el = await fixture<ECCClientGa4ghWesIoForm>(
+    html`<ecc-client-ga4gh-wes-io-form
+      .schema=${schema}
+      .values=${values}
+    ></ecc-client-ga4gh-wes-io-form>`
+  );
+  await ready(el);
+  return el;
+};
+
+const control = (el: ECCClientGa4ghWesIoForm, pointer: string) => {
+  const found = root(el).querySelector(`[data-pointer="${pointer}"]`);
+  if (!found) throw new Error(`no control for ${pointer}`);
+  return found as HTMLElement & { value?: unknown; checked?: boolean };
+};
+
+/** Changes a control as the user would, and returns the emitted change. */
+const change = async (
+  el: ECCClientGa4ghWesIoForm,
+  pointer: string,
+  detail: Record<string, unknown>
+): Promise<IoFormChange> => {
+  const event = oneEvent(el, "ecc-io-form-changed");
+  control(el, pointer).dispatchEvent(
+    new CustomEvent("ecc-input-changed", {
+      detail,
+      bubbles: true,
+      composed: true,
+    })
+  );
+  const { detail: emitted } = await event;
+  await el.updateComplete;
+  return emitted as IoFormChange;
+};
+
+describe("ecc-client-ga4gh-wes-io-form", () => {
+  it("renders nothing without a schema", async () => {
+    const el = await fixture<ECCClientGa4ghWesIoForm>(
+      html`<ecc-client-ga4gh-wes-io-form></ecc-client-ga4gh-wes-io-form>`
+    );
+    expect(root(el).querySelector("form")).to.equal(null);
+  });
+
+  it("shows the errors of an invalid schema and no form", async () => {
+    const el = await render(
+      ioSchema({
+        properties: { a: { type: "string", "x-ga4gh-ui-widget": "slider" } },
+      })
+    );
+    expect(root(el).querySelector("form")).to.equal(null);
+    const box = root(el).querySelector("[data-schema-errors]");
+    expect(box?.textContent).to.contain("/properties/inputs/properties/a");
+  });
+
+  it("refuses schemas that don't name the profile", async () => {
+    const el = await render({ type: "object" });
+    expect(root(el).querySelector("[data-schema-errors]")).to.not.equal(null);
+  });
+
+  it("emits the defaults when the schema is loaded", async () => {
+    const el = await fixture<ECCClientGa4ghWesIoForm>(
+      html`<ecc-client-ga4gh-wes-io-form></ecc-client-ga4gh-wes-io-form>`
+    );
+    const event = oneEvent(el, "ecc-io-form-changed");
+    el.schema = SCHEMA;
+    const { detail } = await event;
+    expect(detail.values).to.deep.equal({
+      threads: 4,
+      paired: true,
+      mode: "fast",
+    });
+    expect(detail.valid).to.equal(false);
+    expect(detail.errors[0].message).to.contain("sample");
+  });
+
+  it("renders one control per input, at any depth", async () => {
+    const el = await render(SCHEMA);
+    for (const pointer of [
+      "/sample",
+      "/threads",
+      "/ratio",
+      "/paired",
+      "/mode",
+      "/level",
+      "/day",
+      "/at",
+      "/when",
+      "/options/seed",
+      "/extra",
+    ]) {
+      expect(control(el, pointer).tagName, pointer).to.be.a("string");
+    }
+    expect(control(el, "/sample").tagName).to.equal("ECC-UTILS-DESIGN-INPUT");
+    expect(control(el, "/paired").tagName).to.equal(
+      "ECC-UTILS-DESIGN-CHECKBOX"
+    );
+    expect(control(el, "/mode").tagName).to.equal("ECC-UTILS-DESIGN-SELECT");
+    expect(control(el, "/extra").tagName).to.equal("ECC-UTILS-DESIGN-TEXTAREA");
+    expect(
+      root(el).querySelector('fieldset[data-pointer="/options"] legend')
+        ?.textContent
+    ).to.contain("Options");
+  });
+
+  it("gives values of the right type", async () => {
+    const el = await render(SCHEMA);
+    let result = await change(el, "/sample", { value: "S1" });
+    expect(result.values.sample).to.equal("S1");
+    expect(result.valid).to.equal(true);
+    result = await change(el, "/threads", { value: "8" });
+    expect(result.values.threads).to.equal(8);
+    result = await change(el, "/ratio", { value: "0.5" });
+    expect(result.values.ratio).to.equal(0.5);
+    result = await change(el, "/paired", { checked: false });
+    expect(result.values.paired).to.equal(false);
+    result = await change(el, "/mode", { value: "1" });
+    expect(result.values.mode).to.equal("exact");
+    result = await change(el, "/level", { value: "2" });
+    expect(result.values.level).to.equal(null);
+    result = await change(el, "/day", { value: "2026-12-14" });
+    expect(result.values.day).to.equal("2026-12-14");
+    result = await change(el, "/at", { value: "14:30" });
+    expect(result.values.at).to.match(/^14:30:00([+-]\d\d:\d\d|Z)$/);
+    result = await change(el, "/when", { value: "2026-12-14T10:00" });
+    expect(result.values.when).to.match(/^2026-12-1[34]T\d\d:00:00Z$/);
+    result = await change(el, "/options/seed", { value: "7" });
+    expect(result.values.options).to.deep.equal({ seed: 7 });
+    result = await change(el, "/extra", { value: '{"a": [1]}' });
+    expect(result.values.extra).to.deep.equal({ a: [1] });
+    expect(result.valid).to.equal(true);
+  });
+
+  it("leaves cleared inputs out", async () => {
+    const el = await render(SCHEMA);
+    await change(el, "/options/seed", { value: "7" });
+    const result = await change(el, "/options/seed", { value: "" });
+    expect(result.values).to.not.have.property("options");
+    const cleared = await change(el, "/mode", { value: "" });
+    expect(cleared.values).to.not.have.property("mode");
+    expect(Object.values(cleared.values)).to.not.include(null);
+  });
+
+  it("reports values that fail, at their input, once changed", async () => {
+    const el = await render(SCHEMA);
+    expect(root(el).querySelector("[data-error]")).to.equal(null);
+    const result = await change(el, "/threads", { value: "100" });
+    expect(result.valid).to.equal(false);
+    expect(result.errors).to.deep.include({
+      pointer: "/threads",
+      message: "Must be at most 64.",
+    });
+    const field = root(el).querySelector('[data-field="/threads"]');
+    expect(field?.querySelector("[data-error]")?.textContent).to.contain(
+      "at most 64"
+    );
+    expect(control(el, "/threads").hasAttribute("invalid")).to.equal(true);
+  });
+
+  it("keeps text that isn't a number, and reports it", async () => {
+    const el = await render(SCHEMA);
+    const result = await change(el, "/threads", { value: "many" });
+    expect(result.values.threads).to.equal("many");
+    expect(result.valid).to.equal(false);
+    expect(control(el, "/threads").value).to.equal("many");
+  });
+
+  it("reports JSON that doesn't parse", async () => {
+    const el = await render(SCHEMA);
+    const result = await change(el, "/extra", { value: "{oops" });
+    expect(result.valid).to.equal(false);
+    expect(result.errors).to.deep.include({
+      pointer: "/extra",
+      message: "This isn't valid JSON.",
+    });
+    expect(result.values).to.not.have.property("extra");
+  });
+
+  it("shows missing required inputs at the input on reportValidity()", async () => {
+    const el = await render(SCHEMA);
+    expect(el.reportValidity()).to.equal(false);
+    await el.updateComplete;
+    const field = root(el).querySelector('[data-field="/sample"]');
+    expect(field?.querySelector("[data-error]")?.textContent).to.contain(
+      "required"
+    );
+    await change(el, "/sample", { value: "S2" });
+    expect(el.reportValidity()).to.equal(true);
+  });
+
+  it("starts from given values instead of the defaults", async () => {
+    const el = await render(SCHEMA, { sample: "S9" });
+    expect(el.inputValues).to.deep.equal({ sample: "S9" });
+    expect(control(el, "/sample").value).to.equal("S9");
+  });
+
+  it("never renders titles, descriptions or choices as HTML", async () => {
+    const el = await render(
+      ioSchema({
+        properties: {
+          a: {
+            type: "string",
+            title: "<b>bold</b>",
+            description: "<img src=x onerror=alert(1)>",
+            enum: ["<i>x</i>"],
+          },
+        },
+      })
+    );
+    expect(root(el).querySelector("b, img, i")).to.equal(null);
+    expect(root(el).textContent).to.contain("<b>bold</b>");
+    expect(root(el).textContent).to.contain("<img src=x onerror=alert(1)>");
+    expect(root(el).textContent).to.contain("<i>x</i>");
+  });
+
+  it("drops the result of a schema that was replaced", async () => {
+    const el = await fixture<ECCClientGa4ghWesIoForm>(
+      html`<ecc-client-ga4gh-wes-io-form></ecc-client-ga4gh-wes-io-form>`
+    );
+    el.schema = SCHEMA;
+    el.schema = ioSchema({ properties: { only: { type: "string" } } });
+    await ready(el);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 100);
+    });
+    expect(root(el).querySelector('[data-pointer="/sample"]')).to.equal(null);
+    expect(root(el).querySelector('[data-pointer="/only"]')).to.not.equal(null);
+  });
+
+  for (const name of [
+    "example_tool",
+    "example_wdl",
+    "example_workflow",
+    "demo",
+    "word-count-cwl",
+  ]) {
+    it(`renders the profile's example ${name}`, async () => {
+      const el = await render(EXAMPLES[name]);
+      expect(root(el).querySelector("form")).to.not.equal(null);
+      expect(root(el).querySelector("[data-schema-errors]")).to.equal(null);
+    });
+  }
+});
