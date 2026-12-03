@@ -99,36 +99,54 @@ const SUMMING_KEYWORDS = ["anyOf", "oneOf", "not"];
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Whether a URI is absolute (has a scheme). */
+const isAbsolute = (uri: string) => /^[a-z][a-z0-9+.-]*:/i.test(uri);
+
+/** A URI reference resolved against a base, without the fragment. */
+function resolveUri(reference: string, base: string): string {
+  return new URL(reference, base).href.split("#")[0];
+}
+
 /**
- * A copy of an IO schema to register for validating values: the root
- * without `$id` (it is registered under a URI of its own), and `$schema`
- * naming Draft 2020-12 instead of the profile in the root and in embedded
+ * A copy of an IO schema to register for validating values: `$schema`
+ * names Draft 2020-12 instead of the profile in the root and in embedded
  * resources, as "Dialect and validation of values" allows. Only schemas are
  * rewritten, not values of `const`, `enum`, `default` or `examples`.
  *
+ * @param base - The URI that the root is registered under (its `$id`).
  * @param embedded - Receives the JSON Pointer of each embedded resource by
- *   its `$id`.
+ *   its `$id`, resolved against the resource that holds it.
  */
 function forValues(
   document: Record<string, unknown>,
+  base: string,
   embedded: Map<string, string>
 ): Record<string, unknown> {
-  const rewrite = (schema: unknown, path: (string | number)[]): unknown => {
+  const rewrite = (
+    schema: unknown,
+    path: (string | number)[],
+    resource: string
+  ): unknown => {
     if (!isObject(schema)) return schema;
     const copy: Record<string, unknown> = { ...schema };
     if (copy.$schema === PROFILE_ID) copy.$schema = DRAFT_2020_12;
+    let inner = resource;
     if (path.length > 0 && typeof copy.$id === "string") {
-      embedded.set(copy.$id.split("#")[0], toPointer(path));
+      inner = resolveUri(copy.$id, resource);
+      if (embedded.has(inner) || inner === base) {
+        throw new Error(`The $id ${inner} is used twice.`);
+      }
+      embedded.set(inner, toPointer(path));
     }
     for (const keyword of SCHEMA_KEYWORDS) {
       if (keyword in copy)
-        copy[keyword] = rewrite(copy[keyword], [...path, keyword]);
+        copy[keyword] = rewrite(copy[keyword], [...path, keyword], inner);
     }
     for (const keyword of SCHEMA_ARRAY_KEYWORDS) {
       const value = copy[keyword];
       if (Array.isArray(value)) {
         copy[keyword] = value.map((item, i) =>
-          rewrite(item, [...path, keyword, i])
+          rewrite(item, [...path, keyword, i], inner)
         );
       }
     }
@@ -138,36 +156,38 @@ function forValues(
         copy[keyword] = Object.fromEntries(
           Object.entries(value).map(([key, item]) => [
             key,
-            rewrite(item, [...path, keyword, key]),
+            rewrite(item, [...path, keyword, key], inner),
           ])
         );
       }
     }
     return copy;
   };
-  const copy = rewrite(document, []) as Record<string, unknown>;
-  delete copy.$id;
+  const copy = rewrite(document, [], base) as Record<string, unknown>;
+  copy.$id = base;
   return copy;
 }
 
 let setUp = false;
 
 /**
- * Sets @hyperjump/json-schema up offline, once: no retrieval over HTTP(S),
- * format assertion on, and the profile registered from the bundled copies.
- * These settings are global to hyperjump on the page.
+ * Sets @hyperjump/json-schema up offline: no retrieval over HTTP(S) and
+ * format assertion on (once), and the profile registered from the bundled
+ * copies (again if something unregistered them). These settings are global
+ * to hyperjump on the page.
  */
 function setUpHyperjump(): void {
-  if (setUp) return;
-  removeUriSchemePlugin("http");
-  removeUriSchemePlugin("https");
-  setShouldValidateFormat(true);
+  if (!setUp) {
+    removeUriSchemePlugin("http");
+    removeUriSchemePlugin("https");
+    setShouldValidateFormat(true);
+    setUp = true;
+  }
   for (const schema of [...VOCABULARY_SCHEMAS, PROFILE_SCHEMA]) {
     if (!hasSchema(schema.$id as string)) {
       registerSchema(schema as SchemaObject);
     }
   }
-  setUp = true;
 }
 
 let registrations = 0;
@@ -225,11 +245,115 @@ function metaSchemaLocation(location: string) {
 const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+/** An error result with one message about the document as a whole. */
+const unusable = (error: unknown): IoSchemaCheck => ({
+  valid: false,
+  errors: [
+    {
+      pointer: "",
+      keyword: "$ref",
+      schemaPointer: "",
+      message: `The schema can't be used: ${errorText(error)}`,
+    },
+  ],
+});
+
+/** Locations to compile besides `inputs`, so that all their refs resolve */
+function otherLocations(document: Record<string, unknown>): string[] {
+  const locations: string[] = [];
+  const properties = isObject(document.properties) ? document.properties : {};
+  if ("outputs" in properties) locations.push("/properties/outputs");
+  for (const keyword of ["$defs", "definitions"]) {
+    const value = document[keyword];
+    if (isObject(value)) {
+      for (const key of Object.keys(value)) {
+        locations.push(toPointer([keyword, key]));
+      }
+    }
+  }
+  return locations;
+}
+
+/** A JSON Pointer as a URI fragment. */
+const fragment = (pointer: string) =>
+  `#${pointer
+    .split("/")
+    .map((segment) => encodeURIComponent(segment))
+    .join("/")}`;
+
+/** Checks a document that names the profile; may throw. */
+async function checkDocument(
+  document: Record<string, unknown>
+): Promise<IoSchemaCheck> {
+  setUpHyperjump();
+  const output = await validate(PROFILE_ID, document as SchemaObject, "BASIC");
+  if (!output.valid) {
+    const errors = toErrors(output.errors, document, metaSchemaLocation);
+    return { valid: false, errors };
+  }
+
+  // Compile the schema of the values, which resolves every `$ref` from
+  // the document itself, as nothing can be fetched. The document is
+  // registered under its own `$id` (absolute), else under a URI of its own
+  registrations += 1;
+  const ownId =
+    typeof document.$id === "string" && isAbsolute(document.$id)
+      ? document.$id.split("#")[0]
+      : undefined;
+  const base =
+    ownId ?? `https://ecc-io-schema.invalid/${registrations}/schema.json`;
+  const embedded = new Map<string, string>();
+  const copy = forValues(document, base, embedded);
+  const ids = [base, ...embedded.keys()];
+  const taken = ids.find((uri) => hasSchema(uri));
+  if (taken !== undefined) {
+    throw new Error(`The $id ${taken} is the $id of a schema in use.`);
+  }
+  let compiled: Awaited<ReturnType<typeof validate>>;
+  let registered = false;
+  try {
+    registerSchema(copy as SchemaObject, base);
+    registered = true;
+    compiled = await validate(`${base}#/properties/inputs`);
+    for (const location of otherLocations(document)) {
+      // eslint-disable-next-line no-await-in-loop
+      await validate(`${base}${fragment(location)}`);
+    }
+  } finally {
+    if (registered) {
+      for (const uri of ids) {
+        if (hasSchema(uri)) unregisterSchema(uri);
+      }
+    }
+  }
+
+  const valuesLocation = (location: string) => {
+    const [uri] = location.split("#");
+    const pointer =
+      (uri === base ? "" : embedded.get(uri) ?? "") +
+      (fragmentPointer(location) ?? "");
+    return { pointer, schema: valueAt(document, pointer) };
+  };
+  const validateInputs: InputsValidator = (values) => {
+    const result = compiled(values as never, "BASIC");
+    return result.valid
+      ? { valid: true, errors: [] }
+      : {
+          valid: false,
+          errors: toErrors(result.errors, values, valuesLocation),
+        };
+  };
+  return { valid: true, errors: [], validateInputs };
+}
+
+/** Checks run one after the other: hyperjump's registry is global */
+let queue: Promise<unknown> = Promise.resolve();
+
 /** The default validator: @hyperjump/json-schema, offline. */
 export const hyperjumpValidator: IoSchemaValidator = {
-  async check(document) {
+  check(document) {
     if (!isObject(document)) {
-      return {
+      return Promise.resolve({
         valid: false,
         errors: [
           {
@@ -239,10 +363,10 @@ export const hyperjumpValidator: IoSchemaValidator = {
             message: "An IO schema must be a JSON object.",
           },
         ],
-      };
+      });
     }
     if (document.$schema !== PROFILE_ID) {
-      return {
+      return Promise.resolve({
         valid: false,
         errors: [
           {
@@ -252,70 +376,13 @@ export const hyperjumpValidator: IoSchemaValidator = {
             message: keywordMessage("$schema", undefined, document.$schema),
           },
         ],
-      };
+      });
     }
-    setUpHyperjump();
-    const output = await validate(
-      PROFILE_ID,
-      document as SchemaObject,
-      "BASIC"
+    const result = queue.then(() =>
+      checkDocument(document).catch((error) => unusable(error))
     );
-    if (!output.valid) {
-      const errors = toErrors(output.errors, document, metaSchemaLocation);
-      return { valid: false, errors };
-    }
-
-    // Compile the schema of the values, which resolves every `$ref` from
-    // the document itself, as nothing can be fetched
-    registrations += 1;
-    const base = `urn:ecc-io-schema:${registrations}`;
-    const embedded = new Map<string, string>();
-    const copy = forValues(document, embedded);
-    const registered = [base, ...embedded.keys()];
-    let compiled: Awaited<ReturnType<typeof validate>>;
-    try {
-      if ([...embedded.keys()].some(hasSchema)) {
-        throw new Error(
-          "An embedded schema has the $id of a schema that is checked at the same time."
-        );
-      }
-      registerSchema(copy as SchemaObject, base);
-      compiled = await validate(`${base}#/properties/inputs`);
-    } catch (error) {
-      return {
-        valid: false,
-        errors: [
-          {
-            pointer: "",
-            keyword: "$ref",
-            schemaPointer: "",
-            message: `The schema can't be used: ${errorText(error)}`,
-          },
-        ],
-      };
-    } finally {
-      for (const uri of registered) {
-        if (hasSchema(uri)) unregisterSchema(uri);
-      }
-    }
-
-    const valuesLocation = (location: string) => {
-      const [uri] = location.split("#");
-      const pointer =
-        (uri === base ? "" : embedded.get(uri) ?? "") +
-        (fragmentPointer(location) ?? "");
-      return { pointer, schema: valueAt(document, pointer) };
-    };
-    const validateInputs: InputsValidator = (values) => {
-      const result = compiled(values as never, "BASIC");
-      return result.valid
-        ? { valid: true, errors: [] }
-        : {
-            valid: false,
-            errors: toErrors(result.errors, values, valuesLocation),
-          };
-    };
-    return { valid: true, errors: [], validateInputs };
+    queue = result;
+    return result;
   },
 };
 

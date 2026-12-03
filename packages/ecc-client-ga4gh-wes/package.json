@@ -19,7 +19,11 @@
     "./events": "./dist/events/index.js",
     "./events/*": "./dist/events/*",
     "./providers": "./dist/providers/index.js",
-    "./providers/*": "./dist/providers/*"
+    "./providers/*": "./dist/providers/*",
+    "./utils": {
+      "types": "./dist/utils/index.d.ts",
+      "import": "./dist/utils/index.js"
+    }
   },
   "repository": {
     "type": "git",

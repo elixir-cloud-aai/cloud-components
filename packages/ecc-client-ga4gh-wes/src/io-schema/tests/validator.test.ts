@@ -143,6 +143,120 @@ describe("checkIoSchema", () => {
   });
 });
 
+describe("checkIoSchema with $id", () => {
+  for (const id of [
+    PROFILE_ID,
+    "https://json-schema.org/draft/2020-12/schema",
+    "https://json-schema.org/draft/2020-12/meta/core",
+  ]) {
+    it(`refuses an embedded $id ${id} and keeps working`, async () => {
+      const result = await checkIoSchema(
+        ioSchema({
+          properties: { a: { $id: id, type: "integer" } },
+        })
+      );
+      expect(result.valid).to.equal(false);
+      const after = await checkIoSchema(SAMPLES);
+      expect(after.valid).to.equal(true);
+    });
+  }
+
+  it("refuses a root $id of a schema in use and keeps working", async () => {
+    const result = await checkIoSchema({ ...SAMPLES, $id: PROFILE_ID });
+    expect(result.valid).to.equal(false);
+    expect((await checkIoSchema(SAMPLES)).valid).to.equal(true);
+  });
+
+  it("resolves references by the root $id", async () => {
+    const id = "https://example.org/io/1.0/schema.json";
+    const byRoot = await checkIoSchema(
+      ioSchema(
+        { properties: { a: { $ref: `${id}#/$defs/n` } } },
+        { $id: id, $defs: { n: { type: "integer" } } }
+      )
+    );
+    expect(byRoot.valid).to.equal(true);
+    const relative = await checkIoSchema(
+      ioSchema(
+        {
+          properties: { a: { $ref: "https://example.org/io/1.0/defs/n.json" } },
+        },
+        { $id: id, $defs: { n: { $id: "defs/n.json", type: "integer" } } }
+      )
+    );
+    expect(relative.valid).to.equal(true);
+    if (relative.valid) {
+      expect(relative.validateInputs({ a: "x" }).errors[0]).to.include({
+        pointer: "/a",
+        schemaPointer: "/$defs/n",
+        message: "Must be of type integer.",
+      });
+    }
+  });
+
+  it("points into embedded resources with relative $ids", async () => {
+    const result = await checkIoSchema(
+      ioSchema({
+        properties: { a: { $ref: "x" }, b: { $id: "x", type: "integer" } },
+      })
+    );
+    expect(result.valid).to.equal(true);
+    if (result.valid) {
+      expect(result.validateInputs({ a: "s" }).errors[0]).to.include({
+        pointer: "/a",
+        schemaPointer: "/properties/inputs/properties/b",
+        message: "Must be of type integer.",
+      });
+    }
+  });
+
+  it("checks two schemas with the same $id at the same time", async () => {
+    const withId = { ...SAMPLES, $id: "https://example.org/same.json" };
+    const results = await Promise.all([
+      checkIoSchema(withId),
+      checkIoSchema(withId),
+    ]);
+    expect(results.map((r) => r.valid)).to.deep.equal([true, true]);
+  });
+
+  const unresolved: [string, Record<string, unknown>][] = [
+    [
+      "a remote $ref in outputs",
+      {
+        properties: {
+          inputs: { type: "object" },
+          outputs: {
+            type: "object",
+            properties: { o: { $ref: "https://example.org/x.json" } },
+          },
+        },
+      },
+    ],
+    [
+      "a local $ref to nowhere in outputs",
+      {
+        properties: {
+          inputs: { type: "object" },
+          outputs: {
+            type: "object",
+            properties: { o: { $ref: "#/$defs/missing" } },
+          },
+        },
+      },
+    ],
+    [
+      "a remote $ref in unused $defs",
+      { $defs: { u: { $ref: "https://example.org/y.json" } } },
+    ],
+  ];
+  for (const [name, extra] of unresolved) {
+    it(`rejects ${name}`, async () => {
+      const result = await checkIoSchema({ ...ioSchema({}), ...extra });
+      expect(result.valid).to.equal(false);
+    });
+  }
+});
+
 describe("validateInputs", () => {
   const validator = async (document: Record<string, unknown>) => {
     const result = await checkIoSchema(document);

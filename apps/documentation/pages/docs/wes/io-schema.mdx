@@ -10,11 +10,11 @@ The package supports version **0.3.0** of the profile, pinned at commit [`2c3dc4
 
 ## Checks
 
-Before a component uses an IO schema, it checks it **offline**, as the profile asks:
+Before [`ecc-client-ga4gh-wes-io-form`](./components/io-form) uses an IO schema, it checks it **offline**, as the profile asks:
 
 1. `$schema` must name the profile's meta-schema.
 2. The schema must pass the meta-schema, with formats asserted.
-3. Every `$ref` must resolve within the schema. Nothing is fetched over the network: a schema that refers to a remote schema is rejected.
+3. Every `$ref` in `inputs`, `outputs` and the top-level `$defs` must resolve within the schema. Nothing is fetched over the network: a schema that refers to a remote schema is rejected. Embedded resources may not reuse the `$id` of a schema in use (such as the profile's meta-schema).
 
 Input values are then validated against the schema's `inputs` with the semantics of JSON Schema 2020-12. Failures are reported with the JSON Pointer of the value, the keyword that failed and a message.
 
@@ -28,7 +28,18 @@ The checks use [@hyperjump/json-schema](https://github.com/hyperjump-io/json-sch
   hyperjump's settings are global to the page: the package turns off its retrieval of schemas over HTTP(S) and turns on format assertion. Pages that use hyperjump themselves get these settings, too.
 </Callout>
 
-The validator sits behind a small internal interface (`IoSchemaValidator`), so that another library could replace it without changing the components.
+The validator sits behind a small interface (`IoSchemaValidator`), so that another library could replace it without changing the components. Apps can use the checks themselves and replace the validator through `@elixir-cloud/wes/utils`:
+
+```typescript
+import { checkIoSchema, setIoSchemaValidator } from '@elixir-cloud/wes/utils';
+
+const result = await checkIoSchema(schema);
+if (result.valid) {
+  const { valid, errors } = result.validateInputs(values);
+}
+```
+
+Checks run one after the other, because hyperjump's registry of schemas is global.
 
 ## File references
 
@@ -44,4 +55,4 @@ Outputs must be absolute URIs. The checks pass the profile's test vectors for fi
 
 Titles, descriptions and `enum` values of IO schemas are always shown as text, never as markup.
 
-Descriptions with `"x-ga4gh-description-format": "markdown"` are shown as plain text, which the profile allows. The package also has a renderer for the profile's Markdown subset (raw HTML shown as escaped text, images as their alt text, links only with a scheme from `allowedSchemes`, which open in a new window; of GFM only tables, strikethrough and autolinks), built on [markdown-it](https://github.com/markdown-it/markdown-it). It is switched off until the maintainers decide whether the components render Markdown.
+Descriptions with `"x-ga4gh-description-format": "markdown"` are shown as plain text, which the profile allows. The package also has a renderer for the profile's Markdown subset (raw HTML shown as escaped text, images as their alt text, links only with a scheme from `allowedSchemes`, which open in a new window; of GFM only tables, strikethrough and autolinks), built on [markdown-it](https://github.com/markdown-it/markdown-it). It is switched off until the maintainers decide whether the components render Markdown; an app can switch it on for all components with `setDescriptionFormat('markdown')` from `@elixir-cloud/wes/utils`. markdown-it is part of the package's bundle either way.

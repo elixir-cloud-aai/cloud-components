@@ -12,6 +12,11 @@ import rollupJson from "@rollup/plugin-json";
 // of @hyperjump/json-schema, the validator of `@elixir-cloud/wes`. The
 // CommonJS plugin gives them a default export only, so `cjsNamedExports`
 // serves them through a module with their named exports.
+// IMPORTED_BY_ESM: those of them that ES modules import (and so need the
+// named exports); punycode is only required by the others. Verified with
+// @hyperjump/json-schema 1.18.1; if a dependency bump breaks it, tests fail
+// with "does not provide an export named ...". Drop the shim if the
+// validator is replaced.
 const COMMONJS_DEPENDENCIES = ["content-type", "idn-hostname", "punycode"];
 const IMPORTED_BY_ESM = ["content-type", "idn-hostname"];
 const commonjs = fromRollup(rollupCommonjs);
