@@ -8,6 +8,7 @@ import {
   describeInputs,
   resolve,
   typeOf,
+  withoutSections,
 } from "../fields.js";
 import { EXAMPLES } from "./fixtures/examples.js";
 
@@ -163,7 +164,7 @@ describe("describeInputs", () => {
       );
       const fields = describeInputs(example);
       expect(
-        fields.map((f) => f.name),
+        fields.filter((f) => f.control !== "section").map((f) => f.name),
         name
       ).to.deep.equal(properties);
     }
@@ -313,5 +314,46 @@ describe("describeInputs (limits)", () => {
       },
     });
     expect(fields[0].control).to.equal("json");
+  });
+});
+
+describe("describeInputs (allOf sections)", () => {
+  it("describes allOf branches with properties as sections", () => {
+    const fields = describeInputs(
+      doc(
+        {
+          properties: { top: { type: "string" } },
+          allOf: [
+            { $ref: "#/$defs/a" },
+            { required: ["top"] },
+            { title: "B", properties: { b: { type: "integer", default: 1 } } },
+          ],
+        },
+        {
+          $defs: {
+            a: {
+              title: "A",
+              type: "object",
+              properties: { a: { type: "string" } },
+              required: ["a"],
+            },
+          },
+        }
+      )
+    );
+    expect(fields.map((f) => [f.control, f.title])).to.deep.equal([
+      ["text", "top"],
+      ["section", "A"],
+      ["section", "B"],
+    ]);
+    expect(fields[1].children[0]).to.include({
+      pointer: "/a",
+      required: true,
+    });
+    expect(withoutSections(fields).map((f) => f.pointer)).to.deep.equal([
+      "/top",
+      "/a",
+      "/b",
+    ]);
   });
 });

@@ -554,6 +554,24 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
     });
   });
 
+  it("renders allOf groups as sections (nf-core fetchngs)", async () => {
+    const el = await render(EXAMPLES["nextflow-fetchngs"]);
+    const sections = [...root(el).querySelectorAll("[data-section]")].map(
+      (section) => section.getAttribute("data-section")
+    );
+    expect(sections).to.include("Input/output options");
+    expect(sections.length).to.be.at.least(4);
+    const io = root(el).querySelector('[data-section="Input/output options"]');
+    expect(io?.querySelector('[data-field="/outdir"]')).to.not.equal(null);
+    expect(el.inputValues).to.have.property("sample_mapping_fields");
+    expect(el.reportValidity()).to.equal(false);
+    await el.updateComplete;
+    const outdir = root(el).querySelector('[data-field="/outdir"]');
+    expect(outdir?.querySelector("[data-error]")?.textContent).to.contain(
+      "required"
+    );
+  });
+
   describe("widgets", () => {
     const WIDGETS = ioSchema({
       properties: {

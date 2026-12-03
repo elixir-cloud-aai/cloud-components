@@ -30,6 +30,7 @@ The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflo
 | `enum` or `const` (any type) | Dropdown |
 | `object` with `properties` | A group with a field per property, at any depth |
 | `array` with `items` | A list with a field per item, "Add" and "Remove" within `minItems` and `maxItems` |
+| Branches of `allOf` with `properties` (e.g. nf-core parameter groups) | Sections of the object, with the branch's `title` and `description` |
 | `anyOf` or `oneOf` without a `type` | A choice of the branch (by its `title`, else its type), then the branch's control |
 | Anything else (e.g. `prefixItems`, objects without `properties`) | JSON text area |
 

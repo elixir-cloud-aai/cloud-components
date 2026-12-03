@@ -19,6 +19,7 @@ import {
   jsonType,
   resolve,
   typeOf,
+  withoutSections,
 } from "../../io-schema/fields.js";
 import {
   fromDateTimeInput,
@@ -255,7 +256,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
   /** The defaults of all inputs. */
   private defaults(): Record<string, unknown> {
     let values: unknown = {};
-    for (const field of this.fields) {
+    for (const field of withoutSections(this.fields)) {
       const value = defaultOf(field);
       if (value !== undefined) values = setAt(values, field.path, value);
     }
@@ -301,6 +302,12 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
   /** The fields with the items of lists and the branches of unions. */
   private *liveFields(fields: Field[] = this.fields): Generator<Field> {
     for (const field of fields) {
+      // Sections share the location of their object: only their fields count
+      if (field.control === "section") {
+        yield* this.liveFields(field.children);
+        // eslint-disable-next-line no-continue
+        continue;
+      }
       yield field;
       if (field.control === "list") {
         yield* this.liveFields(this.itemsOf(field));
@@ -598,6 +605,18 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       /[^A-Za-z0-9-]/g,
       (c) => `_${c.charCodeAt(0).toString(16)}_`
     )}`;
+    if (field.control === "section") {
+      return html`<section
+        class="space-y-4 border-t border-border pt-4"
+        data-section=${field.title}
+      >
+        ${field.title
+          ? html`<h3 class="text-sm font-semibold">${field.title}</h3>`
+          : nothing}
+        ${this.renderDescription(field)}
+        ${this.renderFields(field.children, messages)}
+      </section>`;
+    }
     if (field.control === "group") {
       return html`<fieldset
         class="space-y-4 rounded-md border border-border p-4"

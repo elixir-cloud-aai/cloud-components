@@ -35,7 +35,8 @@ export type ControlKind =
   | "tags"
   | "file"
   | "list"
-  | "union";
+  | "union"
+  | "section";
 
 /** One input of the form. */
 export interface Field {
@@ -423,7 +424,7 @@ export function describeProperties(
 ): Field[] {
   const properties = isObject(schema.properties) ? schema.properties : {};
   const required = Array.isArray(schema.required) ? schema.required : [];
-  return Object.entries(properties).map(([name, property]) =>
+  const fields = Object.entries(properties).map(([name, property]) =>
     describeField(
       document,
       property,
@@ -435,6 +436,46 @@ export function describeProperties(
       inResource,
       walk
     )
+  );
+  // Branches of `allOf` with properties (e.g. nf-core's parameter groups)
+  // become sections of the same object
+  const allOf = Array.isArray(schema.allOf) ? schema.allOf : [];
+  allOf.forEach((branch, i) => {
+    if (depth >= MAX_DEPTH || !isObject(branch)) return;
+    const ref = typeof branch.$ref === "string" ? branch.$ref : undefined;
+    if (ref && (inResource || refs.includes(ref))) return;
+    const section = ref ? resolve(document, branch) : branch;
+    if (!isObject(section.properties)) return;
+    // eslint-disable-next-line no-param-reassign
+    walk.count += 1;
+    fields.push({
+      name: `section-${i}`,
+      path,
+      pointer: toPointer(path),
+      schema: section,
+      ownSchema: branch,
+      title: typeof section.title === "string" ? section.title : "",
+      control: "section",
+      nullable: false,
+      required: false,
+      children: describeProperties(
+        document,
+        section,
+        path,
+        depth + 1,
+        ref ? [...refs, ref] : refs,
+        inResource || typeof section.$id === "string",
+        walk
+      ),
+    });
+  });
+  return fields;
+}
+
+/** The fields of an object with the fields of its sections in place. */
+export function withoutSections(fields: Field[]): Field[] {
+  return fields.flatMap((field) =>
+    field.control === "section" ? withoutSections(field.children) : [field]
   );
 }
 
@@ -465,7 +506,7 @@ export function defaultOf(field: Field): unknown {
   if ("default" in field.schema) return field.schema.default;
   if (field.control !== "group") return undefined;
   const value: Record<string, unknown> = {};
-  for (const child of field.children) {
+  for (const child of withoutSections(field.children)) {
     const childDefault = defaultOf(child);
     if (childDefault !== undefined) value[child.name] = childDefault;
   }
