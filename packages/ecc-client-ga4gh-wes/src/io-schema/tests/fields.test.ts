@@ -356,4 +356,21 @@ describe("describeInputs (allOf sections)", () => {
       "/b",
     ]);
   });
+
+  it("caps sections that nest by reference", () => {
+    // Each level refers to the next twice: 2^24 sections without the cap
+    const $defs = Object.fromEntries(
+      Array.from({ length: 24 }, (_, i) => [
+        `l${i}`,
+        {
+          properties: { [`p${i}`]: { type: "string" } },
+          allOf: [{ $ref: `#/$defs/l${i + 1}` }, { $ref: `#/$defs/l${i + 1}` }],
+        },
+      ])
+    );
+    const fields = describeInputs(
+      doc({ allOf: [{ $ref: "#/$defs/l0" }] }, { $defs })
+    );
+    expect([...allFields(fields)].length).to.be.at.most(1100);
+  });
 });

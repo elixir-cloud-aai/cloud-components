@@ -441,7 +441,9 @@ export function describeProperties(
   // become sections of the same object
   const allOf = Array.isArray(schema.allOf) ? schema.allOf : [];
   allOf.forEach((branch, i) => {
-    if (depth >= MAX_DEPTH || !isObject(branch)) return;
+    if (depth >= MAX_DEPTH || walk.count >= MAX_FIELDS || !isObject(branch)) {
+      return;
+    }
     const ref = typeof branch.$ref === "string" ? branch.$ref : undefined;
     if (ref && (inResource || refs.includes(ref))) return;
     const section = ref ? resolve(document, branch) : branch;

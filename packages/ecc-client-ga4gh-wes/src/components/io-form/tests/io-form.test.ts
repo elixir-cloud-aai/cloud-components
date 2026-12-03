@@ -368,6 +368,36 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
       expect(result.valid).to.equal(false);
     });
 
+    it("checks file references of union branches that aren't shown", async () => {
+      const union = {
+        anyOf: [
+          { type: "integer" },
+          { type: "string", "x-ga4gh-file": { kind: "file" } },
+        ],
+      };
+      const el = await render(
+        ioSchema({
+          properties: {
+            u: union,
+            l: { type: "array", items: union },
+            tags: {
+              type: "array",
+              items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+              "x-ga4gh-ui-widget": "tags",
+            },
+          },
+        }),
+        { u: "file:///etc/passwd", l: ["~/x"], tags: ["../x"] }
+      );
+      expect(el.reportValidity()).to.equal(false);
+      const event = oneEvent(el, "ecc-io-form-changed");
+      el.values = { u: "file:///etc/passwd", l: ["~/x"], tags: ["../x"] };
+      const { detail } = await event;
+      expect(
+        detail.errors.map((e: { pointer: string }) => e.pointer)
+      ).to.include.members(["/u", "/l/0", "/tags/0"]);
+    });
+
     it("follows the deployment's allow-list", async () => {
       const el = await render(FILES);
       let result = await change(el, "/any", { value: "s3://bucket/x" });
@@ -527,6 +557,30 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
       result = await change(el, "/reads/0", { value: "file:///etc/passwd" });
       expect(result.valid).to.equal(false);
       expect(result.errors.map((e) => e.pointer)).to.include("/reads/0");
+    });
+
+    it("moves the state of later items when an item is removed", async () => {
+      const el = await render(LISTS);
+      await click(el, '[data-list="/pairs"] > [data-add]');
+      await click(el, '[data-list="/pairs"] > [data-add]');
+      await change(el, "/pairs/0/n", { value: "x" });
+      let result = await change(el, "/pairs/1/n", { value: "2" });
+      expect(result.errors.map((e) => e.pointer)).to.include("/pairs/0/n");
+      result = await click(el, '[data-list="/pairs"] [data-remove]');
+      expect(result.values.pairs).to.deep.equal([{ n: 2 }]);
+      expect(result.errors.map((e) => e.pointer)).to.not.include("/pairs/0/n");
+    });
+
+    it("keeps an emptied required list", async () => {
+      const el = await render(
+        ioSchema({
+          properties: { l: { type: "array", items: { type: "string" } } },
+          required: ["l"],
+        }),
+        { l: ["a"] }
+      );
+      const result = await click(el, '[data-list="/l"] [data-remove]');
+      expect(result.values).to.deep.equal({ l: [] });
     });
 
     it("chooses a branch of a union", async () => {

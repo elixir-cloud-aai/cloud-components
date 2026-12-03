@@ -30,10 +30,8 @@ import {
   toDateTimeInput,
   toTimeInput,
 } from "../../io-schema/values.js";
-import {
-  checkFileValue,
-  DEFAULT_ALLOWED_SCHEMES,
-} from "../../io-schema/files.js";
+import { DEFAULT_ALLOWED_SCHEMES } from "../../io-schema/files.js";
+import { fileValueErrors } from "../../io-schema/file-values.js";
 import { parsePointer } from "../../io-schema/pointer.js";
 import { withErrorMessages } from "../../io-schema/error-messages.js";
 import { descriptionTemplate } from "../../io-schema/descriptions.js";
@@ -261,11 +259,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       if (value !== undefined) values = setAt(values, field.path, value);
     }
     // Defaults of file references that the checks refuse aren't prefilled
-    for (const field of this.fileFields()) {
-      const value = getAt(values, field.path);
-      if (typeof value === "string" && this.fileProblem(field, value)) {
-        values = setAt(values, field.path, undefined);
-      }
+    for (const error of this.fileValueErrors(values)) {
+      values = setAt(values, error.path, undefined);
     }
     return isObject(values) ? values : {};
   }
@@ -299,66 +294,98 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     return index === -1 ? 0 : index;
   }
 
+  private liveCache?: {
+    fields: Field[];
+    current: unknown;
+    branches: Map<string, number>;
+    live: Field[];
+    byPointer: Map<string, Field>;
+  };
+
+  /**
+   * The live fields, computed once per state of the fields, values and
+   * union choices, which are replaced, never changed in place.
+   */
+  private live(): { live: Field[]; byPointer: Map<string, Field> } {
+    const cache = this.liveCache;
+    if (
+      cache &&
+      cache.fields === this.fields &&
+      cache.current === this.current &&
+      cache.branches === this.branches
+    ) {
+      return cache;
+    }
+    const live = [...this.walkFields()];
+    this.liveCache = {
+      fields: this.fields,
+      current: this.current,
+      branches: this.branches,
+      live,
+      byPointer: new Map(live.map((field) => [field.pointer, field])),
+    };
+    return this.liveCache;
+  }
+
   /** The fields with the items of lists and the branches of unions. */
-  private *liveFields(fields: Field[] = this.fields): Generator<Field> {
+  private liveFields(): Field[] {
+    return this.live().live;
+  }
+
+  private *walkFields(fields: Field[] = this.fields): Generator<Field> {
     for (const field of fields) {
       // Sections share the location of their object: only their fields count
       if (field.control === "section") {
-        yield* this.liveFields(field.children);
+        yield* this.walkFields(field.children);
         // eslint-disable-next-line no-continue
         continue;
       }
       yield field;
       if (field.control === "list") {
-        yield* this.liveFields(this.itemsOf(field));
+        yield* this.walkFields(this.itemsOf(field));
       } else if (field.control === "union") {
         const branch = describeBranch(
           this.document,
           field,
           this.branchOf(field)
         );
-        yield* this.liveFields(branch.children.length ? [branch] : []);
+        yield* this.walkFields(branch.children.length ? [branch] : []);
         if (branch.file) yield branch;
       } else {
-        yield* this.liveFields(field.children);
+        yield* this.walkFields(field.children);
       }
     }
   }
 
-  private fileFields(): Field[] {
-    return [...this.liveFields()].filter((field) => field.file);
-  }
-
-  /** Why a file reference value is refused, or `null`. */
-  private fileProblem(field: Field, value: string): string | null {
-    return checkFileValue(field.file ?? {}, value, this.allowedSchemes);
+  /**
+   * Refused file reference values, by the schema of the inputs rather than
+   * by the controls, so that union branches the form doesn't show, tags,
+   * tuples and maps are checked too.
+   */
+  private fileValueErrors(values: unknown) {
+    return fileValueErrors(
+      this.document,
+      isObject(this.document.properties)
+        ? this.document.properties.inputs
+        : undefined,
+      values,
+      this.allowedSchemes
+    );
   }
 
   /** Failures of file reference values, which JSON Schema can't check. */
   private fileErrors(): ValidationError[] {
-    const errors: ValidationError[] = [];
-    for (const field of this.fileFields()) {
-      const value = getAt(this.current, field.path);
-      if (typeof value === "string") {
-        const problem = this.fileProblem(field, value);
-        if (problem) {
-          errors.push({
-            pointer: field.pointer,
-            keyword: "x-ga4gh-file",
-            schemaPointer: "",
-            message: problem,
-          });
-        }
-      }
-    }
-    return errors;
+    return this.fileValueErrors(this.current).map((error) => ({
+      pointer: error.pointer,
+      keyword: "x-ga4gh-file",
+      schemaPointer: "",
+      message: error.message,
+    }));
   }
 
   private revalidate(): void {
     const result = this.validateInputs?.(this.current);
-    const fields = new Map(
-      [...this.liveFields()].map((field) => [field.pointer, field])
-    );
+    const fields = this.live().byPointer;
     this.errors = withErrorMessages(
       [...(result?.errors ?? []), ...this.fileErrors()],
       this.schema,
@@ -404,6 +431,46 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     this.revalidate();
   }
 
+  /**
+   * Removes an item of a list. The state kept by pointer (choices of union
+   * branches, unparsed text, local errors, touched fields) moves with the
+   * later items; a required list stays, empty.
+   */
+  private removeItem(field: Field, list: unknown, index: number): void {
+    const next = (Array.isArray(list) ? list : []).filter(
+      (_, j) => j !== index
+    );
+    const prefix = `${field.pointer}/`;
+    const moved = (pointer: string): string | null => {
+      if (!pointer.startsWith(prefix)) return pointer;
+      const rest = pointer.slice(prefix.length);
+      const slash = rest.indexOf("/");
+      const item = Number(slash === -1 ? rest : rest.slice(0, slash));
+      if (item === index) return null;
+      if (item < index) return pointer;
+      return `${prefix}${item - 1}${slash === -1 ? "" : rest.slice(slash)}`;
+    };
+    const move = <T>(map: Map<string, T>): Map<string, T> => {
+      const result = new Map<string, T>();
+      for (const [pointer, value] of map) {
+        const to = moved(pointer);
+        if (to !== null) result.set(to, value);
+      }
+      return result;
+    };
+    this.branches = move(this.branches);
+    this.rawText = move(this.rawText);
+    this.localErrors = move(this.localErrors);
+    this.touched = new Set(
+      [...this.touched].map(moved).filter((p): p is string => p !== null)
+    );
+    this.setValue(
+      field,
+      next.length || field.required ? next : undefined,
+      this.localErrors.get(field.pointer)
+    );
+  }
+
   private setRaw(field: Field, text: string | undefined): void {
     const rawText = new Map(this.rawText);
     if (text === undefined) rawText.delete(field.pointer);
@@ -413,16 +480,14 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
 
   /** The field that shows an error: at its pointer, or the nearest above. */
   private fieldFor(pointer: string): Field | undefined {
-    let best: Field | undefined;
-    for (const field of this.liveFields()) {
-      if (
-        within(pointer, field.pointer) &&
-        (!best || field.pointer.length > best.pointer.length)
-      ) {
-        best = field;
-      }
+    const { byPointer } = this.live();
+    let at = pointer;
+    for (;;) {
+      const field = byPointer.get(at);
+      if (field) return field;
+      if (at === "") return undefined;
+      at = at.slice(0, at.lastIndexOf("/"));
     }
-    return best;
   }
 
   /**
@@ -437,23 +502,23 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       if (!list.includes(message)) list.push(message);
       messages.set(pointer, list);
     };
-    const pointers = new Set(
-      [...this.liveFields()].map((field) => field.pointer)
-    );
+    // The fields by the pointer of their object
+    const byParent = new Map<string, Field[]>();
+    for (const field of this.liveFields()) {
+      const parent = field.pointer.slice(0, field.pointer.lastIndexOf("/"));
+      byParent.set(parent, [...(byParent.get(parent) ?? []), field]);
+    }
     for (const error of this.errors) {
       let placed = false;
       if (error.keyword === "required") {
         const object = getAt(this.current, parsePointer(error.pointer));
-        for (const field of this.liveFields()) {
-          const parent = field.pointer.slice(0, field.pointer.lastIndexOf("/"));
+        for (const field of byParent.get(error.pointer) ?? []) {
           if (
-            parent === error.pointer &&
             field.required &&
             !(
               isObject(object) &&
               Object.prototype.hasOwnProperty.call(object, field.name)
-            ) &&
-            pointers.has(field.pointer)
+            )
           ) {
             add(field.pointer, "This input is required.");
             placed = true;
@@ -900,12 +965,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             aria-label=${`Remove ${item.title} of ${field.title}`}
             data-remove
             ?disabled=${!canRemove}
-            @click=${() => {
-              const next = (Array.isArray(list) ? list : []).filter(
-                (_, j) => j !== i
-              );
-              this.setValue(field, next.length ? next : undefined);
-            }}
+            @click=${() => this.removeItem(field, list, i)}
           >
             Remove
           </button>
