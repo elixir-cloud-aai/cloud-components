@@ -379,6 +379,78 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
     });
   });
 
+  describe("error messages and hidden inputs", () => {
+    const SCHEMA7 = ioSchema(
+      {
+        properties: {
+          control: {
+            $ref: "#/$defs/sample_id",
+            "x-ga4gh-error-message": "The control is a sample ID such as S1",
+          },
+          case: { $ref: "#/$defs/sample_id" },
+          tuning: {
+            type: "integer",
+            default: 3,
+            minimum: 1,
+            "x-ga4gh-hidden": true,
+          },
+          seed: { type: "integer", "x-ga4gh-hidden": true },
+          key: { type: "string", "x-ga4gh-hidden": true },
+        },
+        required: ["key"],
+      },
+      {
+        $defs: {
+          sample_id: {
+            type: "string",
+            pattern: "^S[0-9]+$",
+            "x-ga4gh-error-message": "A sample ID is S followed by digits",
+          },
+        },
+      }
+    );
+
+    it("shows the outermost custom message", async () => {
+      const el = await render(SCHEMA7);
+      let result = await change(el, "/control", { value: "x" });
+      expect(result.errors).to.deep.include({
+        pointer: "/control",
+        message: "The control is a sample ID such as S1",
+      });
+      result = await change(el, "/case", { value: "x" });
+      expect(result.errors).to.deep.include({
+        pointer: "/case",
+        message: "A sample ID is S followed by digits",
+      });
+      const field = root(el).querySelector('[data-field="/control"]');
+      expect(field?.querySelector("[data-error]")?.textContent).to.contain(
+        "such as S1"
+      );
+    });
+
+    it("puts hidden inputs under Advanced, except those to set", async () => {
+      const el = await render(SCHEMA7);
+      const advanced = root(el).querySelector("[data-advanced]");
+      expect(advanced?.querySelector('[data-field="/tuning"]')).to.not.equal(
+        null
+      );
+      expect(advanced?.querySelector('[data-field="/seed"]')).to.not.equal(
+        null
+      );
+      expect(advanced?.querySelector('[data-field="/key"]')).to.equal(null);
+      expect(root(el).querySelector('[data-field="/key"]')).to.not.equal(null);
+    });
+
+    it("shows hidden inputs whose values fail", async () => {
+      const el = await render(SCHEMA7, { key: "k", tuning: 0 });
+      const advanced = root(el).querySelector("[data-advanced]");
+      expect(advanced?.querySelector('[data-field="/tuning"]')).to.equal(null);
+      expect(root(el).querySelector('[data-field="/tuning"]')).to.not.equal(
+        null
+      );
+    });
+  });
+
   describe("widgets", () => {
     const WIDGETS = ioSchema({
       properties: {

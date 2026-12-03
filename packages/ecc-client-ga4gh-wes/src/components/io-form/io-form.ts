@@ -27,6 +27,7 @@ import {
   DEFAULT_ALLOWED_SCHEMES,
 } from "../../io-schema/files.js";
 import { parsePointer } from "../../io-schema/pointer.js";
+import { withErrorMessages } from "../../io-schema/error-messages.js";
 import { descriptionTemplate } from "../../io-schema/descriptions.js";
 import "@elixir-cloud/design/components/input/index.js";
 import "@elixir-cloud/design/components/textarea/index.js";
@@ -35,6 +36,7 @@ import "@elixir-cloud/design/components/checkbox/index.js";
 import "@elixir-cloud/design/components/label/index.js";
 import "@elixir-cloud/design/components/skeleton/index.js";
 import "@elixir-cloud/design/components/multi-select/index.js";
+import "@elixir-cloud/design/components/collapsible/index.js";
 
 /** The payload of `ecc-io-form-changed`. */
 export interface IoFormChange {
@@ -169,6 +171,9 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
 
   private validateInputs?: InputsValidator;
 
+  /** The defaults of the inputs, to tell which inputs must be set */
+  private defaultValues: Record<string, unknown> = {};
+
   /** Number of the latest schema check, to drop stale results */
   private checks = 0;
 
@@ -229,7 +234,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     this.schemaErrors = [];
     this.validateInputs = result.validateInputs;
     this.fields = describeInputs(this.schema as Record<string, unknown>);
-    this.current = this.values ? deepCopy(this.values) : this.defaults();
+    this.defaultValues = this.defaults();
+    this.current = this.values
+      ? deepCopy(this.values)
+      : deepCopy(this.defaultValues);
     this.status = "ready";
     this.revalidate();
   }
@@ -282,7 +290,14 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
 
   private revalidate(): void {
     const result = this.validateInputs?.(this.current);
-    this.errors = [...(result?.errors ?? []), ...this.fileErrors()];
+    const fields = new Map(
+      [...allFields(this.fields)].map((field) => [field.pointer, field])
+    );
+    this.errors = withErrorMessages(
+      [...(result?.errors ?? []), ...this.fileErrors()],
+      this.schema,
+      (pointer) => fields.get(pointer)?.schema
+    );
     this.dispatchEvent(
       new CustomEvent<IoFormChange>("ecc-io-form-changed", {
         detail: {
@@ -457,8 +472,57 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         ? html`<p class="text-sm text-muted-foreground" data-no-inputs>
             This workflow has no inputs to set.
           </p>`
-        : this.fields.map((field) => this.renderField(field, messages))}
+        : this.renderFields(this.fields, messages)}
     </form>`;
+  }
+
+  /**
+   * Whether users must set an input: it is required, no default gives it a
+   * value, and its object is set (keywords, "Hidden inputs").
+   */
+  private mustSet(field: Field): boolean {
+    if (!field.required) return false;
+    if (getAt(this.defaultValues, field.path) !== undefined) return false;
+    const parent = field.path.slice(0, -1);
+    return parent.length === 0 || getAt(this.current, parent) !== undefined;
+  }
+
+  /** Whether a value at or inside an input fails validation. */
+  private failing(field: Field): boolean {
+    return [
+      ...this.errors,
+      ...[...this.localErrors.keys()].map((pointer) => ({ pointer })),
+    ].some((error) => within(error.pointer, field.pointer));
+  }
+
+  /**
+   * Renders inputs; hidden ones (`x-ga4gh-hidden`) go under "Advanced",
+   * except those that users must set or whose values fail.
+   */
+  private renderFields(fields: Field[], messages: Map<string, string[]>) {
+    const advanced = fields.filter(
+      (field) =>
+        field.schema["x-ga4gh-hidden"] === true &&
+        !this.mustSet(field) &&
+        !this.failing(field)
+    );
+    const shown = fields.filter((field) => !advanced.includes(field));
+    return html`${shown.map((field) => this.renderField(field, messages))}
+    ${advanced.length
+      ? html`<ecc-utils-design-collapsible data-advanced>
+          <ecc-utils-design-collapsible-trigger>
+            <span
+              class="cursor-pointer text-sm font-medium text-muted-foreground hover:underline"
+              >Advanced (${advanced.length})</span
+            >
+          </ecc-utils-design-collapsible-trigger>
+          <ecc-utils-design-collapsible-content>
+            <div class="space-y-4 pt-3">
+              ${advanced.map((field) => this.renderField(field, messages))}
+            </div>
+          </ecc-utils-design-collapsible-content>
+        </ecc-utils-design-collapsible>`
+      : nothing}`;
   }
 
   private renderField(field: Field, messages: Map<string, string[]>): unknown {
@@ -480,7 +544,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             : nothing}
         </legend>
         ${this.renderDescription(field)} ${renderMessages(fieldMessages)}
-        ${field.children.map((child) => this.renderField(child, messages))}
+        ${this.renderFields(field.children, messages)}
       </fieldset>`;
     }
     return html`<div class="grid gap-1.5" data-field=${field.pointer}>

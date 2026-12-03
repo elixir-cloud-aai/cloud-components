@@ -50,6 +50,8 @@ The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflo
    A widget that doesn't fit, a viewer, or a `custom:` widget renders the input by its type. Inputs whose `type` allows `null` get a "No value (null)" checkbox.
 3. Inputs start from their `default` values; inputs without a value are left out of the values, never sent as `null` or `""`.
 4. Errors show at their input once it was changed, and at all inputs after `reportValidity()`.
+5. A schema's `x-ga4gh-error-message` replaces the validator's messages for failures at its value, once per value; of several, the outermost wins (the input's own over that of a shared definition it refers to). Failures of a property's value use the property's message; a missing property uses the message of its object.
+6. Inputs with `x-ga4gh-hidden: true` are listed under a collapsed "Advanced" section, except inputs that must be set (required, without a default) and inputs whose values fail.
 
 Values follow the profile's widget table: a time is an RFC 3339 `full-time` with the offset of the browser's time zone (`14:30:00+01:00`), a date-time is in UTC (`2026-12-14T09:15:00Z`). Text that isn't a number is kept, so that the error says what is wrong.
 
