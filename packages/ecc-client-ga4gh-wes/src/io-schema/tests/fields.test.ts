@@ -3,6 +3,7 @@ import { expect } from "@open-wc/testing";
 import {
   allFields,
   controlByType,
+  controlOf,
   defaultOf,
   describeInputs,
   resolve,
@@ -163,5 +164,94 @@ describe("describeInputs", () => {
         name
       ).to.deep.equal(properties);
     }
+  });
+});
+
+describe("controlOf (widgets)", () => {
+  const cases: [Record<string, unknown>, string][] = [
+    [{ type: "string", "x-ga4gh-ui-widget": "text" }, "text"],
+    [{ type: "string", "x-ga4gh-ui-widget": "textarea" }, "textarea"],
+    [{ type: "integer", "x-ga4gh-ui-widget": "number" }, "number"],
+    [
+      {
+        type: "number",
+        minimum: 0,
+        maximum: 1,
+        "x-ga4gh-ui-widget": "slider",
+      },
+      "slider",
+    ],
+    [
+      {
+        type: "integer",
+        exclusiveMinimum: 0,
+        maximum: 9,
+        "x-ga4gh-ui-widget": "slider",
+      },
+      "slider",
+    ],
+    [{ type: "integer", minimum: 0, "x-ga4gh-ui-widget": "slider" }, "number"],
+    [{ enum: ["a", "b"], "x-ga4gh-ui-widget": "dropdown" }, "select"],
+    [
+      {
+        type: "array",
+        items: { type: "string", enum: ["a", "b"] },
+        "x-ga4gh-ui-widget": "dropdown",
+      },
+      "multiselect",
+    ],
+    [{ enum: ["a", "b"], "x-ga4gh-ui-widget": "radio" }, "select"],
+    [{ type: "string", "x-ga4gh-ui-widget": "radio" }, "text"],
+    [
+      { type: "string", enum: ["a"], "x-ga4gh-ui-widget": "typeahead" },
+      "select",
+    ],
+    [
+      { type: "string", examples: ["a"], "x-ga4gh-ui-widget": "typeahead" },
+      "typeahead",
+    ],
+    [{ type: "boolean", "x-ga4gh-ui-widget": "switch" }, "checkbox"],
+    [
+      { type: "string", format: "date", "x-ga4gh-ui-widget": "date-picker" },
+      "date",
+    ],
+    [{ type: "string", "x-ga4gh-ui-widget": "date-picker" }, "text"],
+    [{ type: "string", "x-ga4gh-ui-widget": "color-picker" }, "color"],
+    [
+      {
+        type: "array",
+        items: { type: "string" },
+        "x-ga4gh-ui-widget": "tags",
+      },
+      "tags",
+    ],
+    [
+      {
+        type: "array",
+        items: { type: "string", enum: ["x", "y"] },
+        "x-ga4gh-ui-widget": "tags",
+      },
+      "multiselect",
+    ],
+    [{ type: "integer", "x-ga4gh-ui-widget": "tags" }, "number"],
+    [{ type: "string", "x-ga4gh-ui-widget": "custom:fancy" }, "text"],
+    [{ type: "string", "x-ga4gh-ui-widget": "table-viewer" }, "text"],
+    [{ type: ["string", "null"], "x-ga4gh-ui-widget": "textarea" }, "textarea"],
+  ];
+  for (const [schema, control] of cases) {
+    it(`renders ${JSON.stringify(schema)} as ${control}`, () => {
+      expect(controlOf(schema, schema)).to.equal(control);
+    });
+  }
+
+  it("needs the keywords next to the widget, not behind $ref", () => {
+    const own = { $ref: "#/$defs/n", "x-ga4gh-ui-widget": "slider" };
+    const resolved = {
+      type: "integer",
+      minimum: 0,
+      maximum: 9,
+      "x-ga4gh-ui-widget": "slider",
+    };
+    expect(controlOf(own, resolved)).to.equal("number");
   });
 });

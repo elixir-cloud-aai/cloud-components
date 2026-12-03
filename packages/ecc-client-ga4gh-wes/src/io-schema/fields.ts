@@ -5,8 +5,9 @@
  * descriptors (e.g. a form library) could replace this module without
  * changing the element's API.
  *
- * Controls are chosen as the portals guide says (step 4, "Fallbacks"): by
- * `type`, `format` and `enum`. Only local references (`#/...`) are followed;
+ * Controls are chosen by the widget hint (`x-ga4gh-ui-widget`) where it
+ * fits its schema (UI widgets, "Rules"), else as the portals guide says
+ * (step 4, "Fallbacks"): by `type`, `format` and `enum`. Only local references (`#/...`) are followed;
  * the schema has been checked before, so they all resolve.
  */
 import { parsePointer, toPointer } from "./pointer.js";
@@ -25,7 +26,13 @@ export type ControlKind =
   | "time"
   | "datetime"
   | "group"
-  | "json";
+  | "json"
+  | "textarea"
+  | "slider"
+  | "multiselect"
+  | "typeahead"
+  | "color"
+  | "tags";
 
 /** One input of the form. */
 export interface Field {
@@ -162,6 +169,99 @@ export function controlByType(schema: Schema): ControlKind {
   }
 }
 
+const NUMERIC = ["integer", "number"];
+
+const hasLower = (schema: Schema) =>
+  typeof schema.minimum === "number" ||
+  typeof schema.exclusiveMinimum === "number";
+const hasUpper = (schema: Schema) =>
+  typeof schema.maximum === "number" ||
+  typeof schema.exclusiveMaximum === "number";
+
+/** Whether an array schema's `items` are strings, and their `enum`. */
+function stringItems(schema: Schema): { strings: boolean; choices: boolean } {
+  const items = isObject(schema.items) ? schema.items : undefined;
+  if (!items) return { strings: false, choices: false };
+  const choices = Array.isArray(items.enum);
+  const strings =
+    items.type === "string" ||
+    (choices && (items.enum as unknown[]).every((v) => typeof v === "string"));
+  return { strings, choices };
+}
+
+/**
+ * The control of a widget hint if it fits the schema that carries it, else
+ * `undefined`. The keywords that a widget needs must be in that schema (not
+ * behind `$ref`), so the fit is checked on `own`. Radio buttons, switches
+ * and typeaheads with `enum` render as dropdowns and checkboxes, which the
+ * profile allows, until the design package has those controls.
+ */
+function widgetControl(widget: string, own: Schema): ControlKind | undefined {
+  const { type } = typeOf(own);
+  const enumOwn = Array.isArray(own.enum) || "const" in own;
+  switch (widget) {
+    case "text":
+      return type === "string" ? "text" : undefined;
+    case "textarea":
+      return type === "string" ? "textarea" : undefined;
+    case "number":
+      return type && NUMERIC.includes(type) ? "number" : undefined;
+    case "slider":
+      return type && NUMERIC.includes(type) && hasLower(own) && hasUpper(own)
+        ? "slider"
+        : undefined;
+    case "dropdown":
+      if (type === "array") {
+        const items = stringItems(own);
+        return items.choices && items.strings ? "multiselect" : undefined;
+      }
+      return enumOwn ? "select" : undefined;
+    case "radio":
+      return enumOwn ? "select" : undefined;
+    case "typeahead":
+      if (type !== "string") return undefined;
+      if (enumOwn) return "select";
+      return Array.isArray(own.examples) ? "typeahead" : undefined;
+    case "checkbox":
+    case "switch":
+      return type === "boolean" ? "checkbox" : undefined;
+    case "date-picker":
+      return type === "string" && own.format === "date" ? "date" : undefined;
+    case "time-picker":
+      return type === "string" && own.format === "time" ? "time" : undefined;
+    case "datetime-picker":
+      return type === "string" && own.format === "date-time"
+        ? "datetime"
+        : undefined;
+    case "color-picker":
+      return type === "string" ? "color" : undefined;
+    case "tags": {
+      if (type !== "array") return undefined;
+      const items = stringItems(own);
+      if (!items.strings) return undefined;
+      return items.choices ? "multiselect" : "tags";
+    }
+    default:
+      // File pickers come with file references; viewers, custom and unknown
+      // widgets render by type
+      return undefined;
+  }
+}
+
+/**
+ * The control of an input: by its widget hint where it fits (checked on
+ * the schema as written), else by `type`, `format` and `enum` of the
+ * resolved schema.
+ */
+export function controlOf(own: Schema, schema: Schema): ControlKind {
+  const widget = own["x-ga4gh-ui-widget"];
+  if (typeof widget === "string") {
+    const control = widgetControl(widget, own);
+    if (control) return control;
+  }
+  return controlByType(schema);
+}
+
 /** The title of an input: its `title`, else its name. */
 const titleOf = (schema: Schema, name: string) =>
   typeof schema.title === "string" && schema.title !== "" ? schema.title : name;
@@ -187,7 +287,7 @@ export function describeField(
   const own = isObject(ownSchema) ? ownSchema : {};
   const schema = resolve(document, own);
   const { type, nullable } = typeOf(schema);
-  let control = controlByType(schema);
+  let control = controlOf(own, schema);
   if (control === "group" && depth >= MAX_DEPTH) control = "json";
   const field: Field = {
     name,

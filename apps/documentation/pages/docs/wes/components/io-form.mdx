@@ -31,6 +31,21 @@ The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflo
 | `object` with `properties` | A group with a field per property, at any depth |
 | Anything else | JSON text area |
 
+   A widget hint (`x-ga4gh-ui-widget`) chooses the control where it fits its schema, with the keywords it needs next to it, as the profile's [UI widgets](https://ga4gh-io-schema.readthedocs.io/en/latest/specification/widgets/) define:
+
+| Widget | Control |
+|--------|---------|
+| `text`, `number`, `checkbox`, `date-picker`, `time-picker`, `datetime-picker` | As above |
+| `textarea` | Text area |
+| `slider` | Slider within the bounds, in steps of `multipleOf` |
+| `dropdown`, `radio` | Dropdown (radio buttons are rendered as a dropdown for now) |
+| `dropdown` or `tags` on an array with `items.enum` | Multiple choice |
+| `tags` on an array of strings | One tag per line |
+| `typeahead` | Text field with the `examples` as suggestions; with `enum`, a dropdown |
+| `switch` | Checkbox (for now) |
+| `color-picker` | Colour picker, giving `#rrggbb` in lowercase |
+
+   A widget that doesn't fit, a viewer, or a `custom:` widget renders the input by its type. Inputs whose `type` allows `null` get a "No value (null)" checkbox.
 3. Inputs start from their `default` values; inputs without a value are left out of the values, never sent as `null` or `""`.
 4. Errors show at their input once it was changed, and at all inputs after `reportValidity()`.
 

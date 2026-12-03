@@ -283,6 +283,104 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
     expect(root(el).querySelector('[data-pointer="/only"]')).to.not.equal(null);
   });
 
+  describe("widgets", () => {
+    const WIDGETS = ioSchema({
+      properties: {
+        notes: { type: "string", "x-ga4gh-ui-widget": "textarea" },
+        quality: {
+          type: "number",
+          minimum: 0,
+          maximum: 1,
+          multipleOf: 0.05,
+          "x-ga4gh-ui-widget": "slider",
+        },
+        labels: {
+          type: "array",
+          items: { type: "string", enum: ["tumour", "normal"] },
+          uniqueItems: true,
+          "x-ga4gh-ui-widget": "tags",
+        },
+        free: {
+          type: "array",
+          items: { type: "string" },
+          "x-ga4gh-ui-widget": "tags",
+        },
+        genome: {
+          type: "string",
+          examples: ["GRCh38", "GRCm39"],
+          "x-ga4gh-ui-widget": "typeahead",
+        },
+        colour: {
+          type: "string",
+          pattern: "^#[0-9a-f]{6}$",
+          "x-ga4gh-ui-widget": "color-picker",
+        },
+        mode: { enum: ["a", "b"], "x-ga4gh-ui-widget": "radio" },
+        on: { type: "boolean", "x-ga4gh-ui-widget": "switch" },
+        limit: { type: ["integer", "null"] },
+        misfit: { type: "string", "x-ga4gh-ui-widget": "custom:other" },
+      },
+    });
+
+    it("renders each widget with a control that fits", async () => {
+      const el = await render(WIDGETS);
+      const tag = (pointer: string) => control(el, pointer).tagName;
+      expect(tag("/notes")).to.equal("ECC-UTILS-DESIGN-TEXTAREA");
+      expect(control(el, "/quality").getAttribute("type")).to.equal("range");
+      expect(control(el, "/quality").getAttribute("step")).to.equal("0.05");
+      expect(tag("/labels")).to.equal("ECC-UTILS-DESIGN-MULTI-SELECT");
+      expect(tag("/free")).to.equal("ECC-UTILS-DESIGN-TEXTAREA");
+      expect(control(el, "/colour").getAttribute("type")).to.equal("color");
+      expect(tag("/mode")).to.equal("ECC-UTILS-DESIGN-SELECT");
+      expect(tag("/on")).to.equal("ECC-UTILS-DESIGN-CHECKBOX");
+      expect(control(el, "/misfit").getAttribute("type")).to.equal("text");
+    });
+
+    it("gives the values that the widget table defines", async () => {
+      const el = await render(WIDGETS);
+      let result = await change(el, "/notes", { value: "a\nb" });
+      expect(result.values.notes).to.equal("a\nb");
+      result = await change(el, "/quality", { value: "0.35" });
+      expect(result.values.quality).to.equal(0.35);
+      result = await change(el, "/labels", { value: ["1"] });
+      expect(result.values.labels).to.deep.equal(["normal"]);
+      result = await change(el, "/free", { value: " x \n\ny" });
+      expect(result.values.free).to.deep.equal(["x", "y"]);
+      result = await change(el, "/colour", { value: "#1F77B4" });
+      expect(result.values.colour).to.equal("#1f77b4");
+      expect(result.valid).to.equal(true);
+    });
+
+    it("offers examples as suggestions", async () => {
+      const el = await render(WIDGETS);
+      const event = oneEvent(el, "ecc-io-form-changed");
+      const button = root(el).querySelector(
+        '[data-field="/genome"] [data-suggestions] button'
+      ) as HTMLButtonElement;
+      button.click();
+      const { detail } = await event;
+      expect(detail.values.genome).to.equal("GRCh38");
+    });
+
+    it("sets nullable inputs to null", async () => {
+      const el = await render(WIDGETS);
+      const toggle = root(el).querySelector('[data-null="/limit"]');
+      expect(toggle).to.not.equal(null);
+      const event = oneEvent(el, "ecc-io-form-changed");
+      toggle?.dispatchEvent(
+        new CustomEvent("ecc-input-changed", {
+          detail: { checked: true },
+          bubbles: true,
+          composed: true,
+        })
+      );
+      const { detail } = await event;
+      expect(detail.values.limit).to.equal(null);
+      expect(detail.valid).to.equal(true);
+      expect(root(el).querySelector('[data-null="/notes"]')).to.equal(null);
+    });
+  });
+
   for (const name of [
     "example_tool",
     "example_wdl",

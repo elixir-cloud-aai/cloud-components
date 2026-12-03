@@ -31,6 +31,7 @@ import "@elixir-cloud/design/components/select/index.js";
 import "@elixir-cloud/design/components/checkbox/index.js";
 import "@elixir-cloud/design/components/label/index.js";
 import "@elixir-cloud/design/components/skeleton/index.js";
+import "@elixir-cloud/design/components/multi-select/index.js";
 
 /** The payload of `ecc-io-form-changed`. */
 export interface IoFormChange {
@@ -60,6 +61,26 @@ const choiceLabel = (value: unknown) =>
 /** Whether a pointer is the same as or inside another. */
 const within = (pointer: string, outer: string) =>
   pointer === outer || pointer.startsWith(`${outer}/`);
+
+/** The bounds and step of a slider. */
+function sliderRange(field: Field): { min: number; max: number; step: string } {
+  const { schema } = field;
+  const num = (value: unknown) =>
+    typeof value === "number" ? value : undefined;
+  const min = num(schema.minimum) ?? num(schema.exclusiveMinimum) ?? 0;
+  const max = num(schema.maximum) ?? num(schema.exclusiveMaximum) ?? 100;
+  const multipleOf = num(schema.multipleOf);
+  let step = "any";
+  if (multipleOf !== undefined) step = String(multipleOf);
+  else if (field.type === "integer") step = "1";
+  return { min, max, step };
+}
+
+/** The values of `items.enum` of an array input. */
+const itemChoices = (field: Field): unknown[] => {
+  const { items } = field.schema;
+  return isObject(items) && Array.isArray(items.enum) ? items.enum : [];
+};
 
 /** A value as the text of a text field. */
 const textOf = (value: unknown): string => {
@@ -420,7 +441,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
               : nothing}
           </ecc-utils-design-label>`}
       ${this.renderControl(field, id, fieldMessages.length > 0)}
-      ${this.renderDescription(field)} ${renderMessages(fieldMessages)}
+      ${this.renderNullToggle(field)} ${this.renderDescription(field)}
+      ${renderMessages(fieldMessages)}
     </div>`;
   }
 
@@ -434,6 +456,30 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         >
           ${description}
         </div>`;
+  }
+
+  /**
+   * A checkbox that sets a nullable input to `null`, where `null` passes
+   * its type (choices offer `null` themselves if `enum` has it).
+   */
+  private renderNullToggle(field: Field) {
+    if (!field.nullable || field.choices || field.control === "group") {
+      return nothing;
+    }
+    const isNull = getAt(this.current, field.path) === null;
+    return html`<label
+      class="flex items-center gap-2 text-xs text-muted-foreground"
+    >
+      <ecc-utils-design-checkbox
+        data-null=${field.pointer}
+        .checked=${isNull}
+        @ecc-input-changed=${(e: CustomEvent) => {
+          this.setRaw(field, undefined);
+          this.setValue(field, e.detail.checked ? null : undefined);
+        }}
+      ></ecc-utils-design-checkbox>
+      No value (null)
+    </label>`;
   }
 
   private renderControl(field: Field, id: string, invalid: boolean) {
@@ -502,6 +548,64 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         );
       case "json":
         return this.renderJson(field, id, value, raw, invalid);
+      case "textarea":
+        return html`<ecc-utils-design-textarea
+          id=${id}
+          data-pointer=${field.pointer}
+          rows="4"
+          .label=${field.title}
+          .value=${textOf(value)}
+          ?invalid=${invalid}
+          ?disabled=${value === null}
+          @ecc-input-changed=${(e: CustomEvent) => {
+            const text = String(e.detail.value);
+            this.setValue(field, text === "" ? undefined : text);
+          }}
+        ></ecc-utils-design-textarea>`;
+      case "slider":
+        return this.renderSlider(field, id, value, invalid);
+      case "multiselect":
+        return this.renderMultiSelect(field, id, value, invalid);
+      case "typeahead":
+        return this.renderTypeahead(field, id, value, invalid);
+      case "color":
+        return html`<div class="flex items-center gap-2">
+          <ecc-utils-design-input
+            id=${id}
+            data-pointer=${field.pointer}
+            type="color"
+            class="w-16"
+            .label=${field.title}
+            .value=${typeof value === "string" ? value : "#000000"}
+            ?invalid=${invalid}
+            ?disabled=${value === null}
+            @ecc-input-changed=${(e: CustomEvent) =>
+              this.setValue(field, String(e.detail.value).toLowerCase())}
+          ></ecc-utils-design-input>
+          <span class="font-mono text-xs text-muted-foreground"
+            >${typeof value === "string" ? value : "(not set)"}</span
+          >
+        </div>`;
+      case "tags":
+        return html`<ecc-utils-design-textarea
+          id=${id}
+          data-pointer=${field.pointer}
+          rows="3"
+          .label=${field.title}
+          placeholder="One per line"
+          .value=${raw ??
+          (Array.isArray(value) ? value.map((v) => String(v)).join("\n") : "")}
+          ?invalid=${invalid}
+          @ecc-input-changed=${(e: CustomEvent) => {
+            const text = String(e.detail.value);
+            this.setRaw(field, text);
+            const tags = text
+              .split("\n")
+              .map((tag) => tag.trim())
+              .filter(Boolean);
+            this.setValue(field, tags.length ? tags : undefined);
+          }}
+        ></ecc-utils-design-textarea>`;
       default:
         return this.renderInput(
           field,
@@ -532,6 +636,100 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       @ecc-input-changed=${(e: CustomEvent) =>
         this.setValue(field, parse(String(e.detail.value)))}
     ></ecc-utils-design-input>`;
+  }
+
+  private renderSlider(
+    field: Field,
+    id: string,
+    value: unknown,
+    invalid: boolean
+  ) {
+    const { min, max, step } = sliderRange(field);
+    return html`<div class="flex items-center gap-3">
+      <ecc-utils-design-input
+        id=${id}
+        data-pointer=${field.pointer}
+        type="range"
+        min=${min}
+        max=${max}
+        step=${step}
+        .label=${field.title}
+        .value=${typeof value === "number" ? String(value) : String(min)}
+        ?invalid=${invalid}
+        ?disabled=${value === null}
+        @ecc-input-changed=${(e: CustomEvent) =>
+          this.setValue(field, parseNumber(String(e.detail.value)))}
+      ></ecc-utils-design-input>
+      <span class="w-16 text-right font-mono text-xs" data-slider-value
+        >${typeof value === "number" ? value : "(not set)"}</span
+      >
+    </div>`;
+  }
+
+  private renderMultiSelect(
+    field: Field,
+    id: string,
+    value: unknown,
+    invalid: boolean
+  ) {
+    const choices = itemChoices(field);
+    const chosen = Array.isArray(value)
+      ? choices
+          .map((choice, i) => (value.includes(choice) ? String(i) : ""))
+          .filter(Boolean)
+      : [];
+    return html`<ecc-utils-design-multi-select
+      id=${id}
+      data-pointer=${field.pointer}
+      .value=${chosen}
+      ?invalid=${invalid}
+      @ecc-input-changed=${(e: CustomEvent) => {
+        const indexes = (e.detail.value as string[]).map(Number);
+        const values = choices.filter((_, i) => indexes.includes(i));
+        this.setValue(field, values.length ? values : undefined);
+      }}
+    >
+      <ecc-utils-design-multi-select-trigger></ecc-utils-design-multi-select-trigger>
+      <ecc-utils-design-multi-select-content>
+        ${choices.map(
+          (choice, i) =>
+            html`<ecc-utils-design-multi-select-item value=${String(i)}
+              >${choiceLabel(choice)}</ecc-utils-design-multi-select-item
+            >`
+        )}
+      </ecc-utils-design-multi-select-content>
+    </ecc-utils-design-multi-select>`;
+  }
+
+  private renderTypeahead(
+    field: Field,
+    id: string,
+    value: unknown,
+    invalid: boolean
+  ) {
+    const examples = (
+      Array.isArray(field.schema.examples) ? field.schema.examples : []
+    ).filter((example): example is string => typeof example === "string");
+    return html`${this.renderInput(
+        field,
+        id,
+        "text",
+        textOf(value),
+        invalid,
+        (text) => (text === "" ? undefined : text)
+      )}
+      <div class="flex flex-wrap gap-1" data-suggestions>
+        ${examples.map(
+          (example) =>
+            html`<button
+              type="button"
+              class="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+              @click=${() => this.setValue(field, example)}
+            >
+              ${example}
+            </button>`
+        )}
+      </div>`;
   }
 
   private renderSelect(
