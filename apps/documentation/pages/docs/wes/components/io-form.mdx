@@ -29,7 +29,9 @@ The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflo
 | `boolean` | Checkbox |
 | `enum` or `const` (any type) | Dropdown |
 | `object` with `properties` | A group with a field per property, at any depth |
-| Anything else | JSON text area |
+| `array` with `items` | A list with a field per item, "Add" and "Remove" within `minItems` and `maxItems` |
+| `anyOf` or `oneOf` without a `type` | A choice of the branch (by its `title`, else its type), then the branch's control |
+| Anything else (e.g. `prefixItems`, objects without `properties`) | JSON text area |
 
    A widget hint (`x-ga4gh-ui-widget`) chooses the control where it fits its schema, with the keywords it needs next to it, as the profile's [UI widgets](https://ga4gh-io-schema.readthedocs.io/en/latest/specification/widgets/) define:
 

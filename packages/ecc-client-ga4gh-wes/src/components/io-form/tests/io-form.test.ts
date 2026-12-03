@@ -451,6 +451,109 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
     });
   });
 
+  describe("lists and unions", () => {
+    const LISTS = ioSchema({
+      properties: {
+        samples: {
+          type: "array",
+          items: { type: "string", pattern: "^S[0-9]+$" },
+          minItems: 1,
+          maxItems: 2,
+          default: ["S1"],
+        },
+        reads: {
+          type: "array",
+          items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+        },
+        pairs: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { id: { type: "string" }, n: { type: "integer" } },
+            required: ["id"],
+          },
+        },
+        size: {
+          anyOf: [
+            { type: "integer", title: "Count" },
+            {
+              type: "object",
+              title: "Range",
+              properties: { min: { type: "integer" } },
+            },
+          ],
+        },
+        tuple: { type: "array", prefixItems: [{ type: "string" }] },
+      },
+    });
+
+    const click = async (el: ECCClientGa4ghWesIoForm, selector: string) => {
+      const event = oneEvent(el, "ecc-io-form-changed");
+      (root(el).querySelector(selector) as HTMLButtonElement).click();
+      const { detail } = await event;
+      await el.updateComplete;
+      return detail as IoFormChange;
+    };
+
+    it("edits lists item by item within minItems and maxItems", async () => {
+      const el = await render(LISTS);
+      const add = '[data-list="/samples"] > [data-add]';
+      const remove = '[data-list="/samples"] [data-remove]';
+      expect(
+        (root(el).querySelector(remove) as HTMLButtonElement).disabled
+      ).to.equal(true);
+      let result = await click(el, add);
+      expect(result.values.samples).to.deep.equal(["S1", ""]);
+      expect(
+        (root(el).querySelector(add) as HTMLButtonElement).disabled
+      ).to.equal(true);
+      result = await change(el, "/samples/1", { value: "S2" });
+      expect(result.values.samples).to.deep.equal(["S1", "S2"]);
+      result = await change(el, "/samples/1", { value: "" });
+      expect(result.values.samples).to.deep.equal(["S1", ""]);
+      result = await change(el, "/samples/1", { value: "x" });
+      expect(result.errors.map((e) => e.pointer)).to.include("/samples/1");
+      const field = root(el).querySelector('[data-field="/samples/1"]');
+      expect(field?.querySelector("[data-error]")).to.not.equal(null);
+    });
+
+    it("lists objects and file references", async () => {
+      const el = await render(LISTS);
+      let result = await click(el, '[data-list="/pairs"] > [data-add]');
+      expect(result.values.pairs).to.deep.equal([{}]);
+      result = await change(el, "/pairs/0/id", { value: "a" });
+      expect(result.values.pairs).to.deep.equal([{ id: "a" }]);
+      await click(el, '[data-list="/reads"] > [data-add]');
+      result = await change(el, "/reads/0", { value: "file:///etc/passwd" });
+      expect(result.valid).to.equal(false);
+      expect(result.errors.map((e) => e.pointer)).to.include("/reads/0");
+    });
+
+    it("chooses a branch of a union", async () => {
+      const el = await render(LISTS);
+      let result = await change(el, "/size", { value: "5" });
+      expect(result.values.size).to.equal(5);
+      const select = root(el).querySelector(
+        '[data-union="/size"] [data-branch]'
+      ) as HTMLSelectElement;
+      const event = oneEvent(el, "ecc-io-form-changed");
+      select.value = "1";
+      select.dispatchEvent(new Event("change"));
+      await event;
+      await el.updateComplete;
+      result = await change(el, "/size/min", { value: "2" });
+      expect(result.values.size).to.deep.equal({ min: 2 });
+      expect(result.valid).to.equal(true);
+    });
+
+    it("edits other arrays as JSON", async () => {
+      const el = await render(LISTS);
+      expect(control(el, "/tuple").tagName).to.equal(
+        "ECC-UTILS-DESIGN-TEXTAREA"
+      );
+    });
+  });
+
   describe("widgets", () => {
     const WIDGETS = ioSchema({
       properties: {

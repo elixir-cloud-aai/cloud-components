@@ -36,6 +36,9 @@ describe("controlByType", () => {
     [{ type: "object", properties: {} }, "group"],
     [{ type: "object" }, "json"],
     [{ type: ["string", "integer"] }, "json"],
+    [{ type: "array", items: { type: "string" } }, "list"],
+    [{ type: "array", prefixItems: [{}], items: {} }, "json"],
+    [{ anyOf: [{ type: "string" }, { type: "integer" }] }, "union"],
     [{}, "json"],
   ];
   for (const [schema, control] of cases) {

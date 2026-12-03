@@ -8,10 +8,17 @@ import {
   ValidationError,
 } from "../../io-schema/validator.js";
 import {
-  allFields,
+  branchesOf,
+  branchLabel,
   defaultOf,
+  describeBranch,
   describeInputs,
+  describeItem,
+  emptyValue,
   Field,
+  jsonType,
+  resolve,
+  typeOf,
 } from "../../io-schema/fields.js";
 import {
   fromDateTimeInput,
@@ -168,6 +175,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
   @state() private rawText = new Map<string, string>();
   @state() private touched = new Set<string>();
   @state() private showAll = false;
+  /** The chosen branch of each union input, by pointer */
+  @state() private branches = new Map<string, number>();
 
   private validateInputs?: InputsValidator;
 
@@ -218,6 +227,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     this.localErrors = new Map();
     this.rawText = new Map();
     this.touched = new Set();
+    this.branches = new Map();
     this.showAll = false;
     if (this.schema === undefined || this.schema === null) {
       this.status = "empty";
@@ -259,8 +269,57 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     return isObject(values) ? values : {};
   }
 
+  private get document(): Record<string, unknown> {
+    return isObject(this.schema) ? this.schema : {};
+  }
+
+  /** The items of a list input, by the current value. */
+  private itemsOf(field: Field): Field[] {
+    const value = getAt(this.current, field.path);
+    const count = Array.isArray(value) ? value.length : 0;
+    return Array.from({ length: count }, (_, i) =>
+      describeItem(this.document, field, i)
+    );
+  }
+
+  /** The branch of a union input: as chosen, else by the value's type. */
+  private branchOf(field: Field): number {
+    const chosen = this.branches.get(field.pointer);
+    if (chosen !== undefined) return chosen;
+    const value = getAt(this.current, field.path);
+    if (value === undefined) return 0;
+    const type = jsonType(value);
+    const index = branchesOf(field).findIndex((branch) => {
+      const branchType = typeOf(resolve(this.document, branch)).type;
+      return (
+        branchType === type || (branchType === "number" && type === "integer")
+      );
+    });
+    return index === -1 ? 0 : index;
+  }
+
+  /** The fields with the items of lists and the branches of unions. */
+  private *liveFields(fields: Field[] = this.fields): Generator<Field> {
+    for (const field of fields) {
+      yield field;
+      if (field.control === "list") {
+        yield* this.liveFields(this.itemsOf(field));
+      } else if (field.control === "union") {
+        const branch = describeBranch(
+          this.document,
+          field,
+          this.branchOf(field)
+        );
+        yield* this.liveFields(branch.children.length ? [branch] : []);
+        if (branch.file) yield branch;
+      } else {
+        yield* this.liveFields(field.children);
+      }
+    }
+  }
+
   private fileFields(): Field[] {
-    return [...allFields(this.fields)].filter((field) => field.file);
+    return [...this.liveFields()].filter((field) => field.file);
   }
 
   /** Why a file reference value is refused, or `null`. */
@@ -291,7 +350,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
   private revalidate(): void {
     const result = this.validateInputs?.(this.current);
     const fields = new Map(
-      [...allFields(this.fields)].map((field) => [field.pointer, field])
+      [...this.liveFields()].map((field) => [field.pointer, field])
     );
     this.errors = withErrorMessages(
       [...(result?.errors ?? []), ...this.fileErrors()],
@@ -322,7 +381,13 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
 
   /** Sets the value of a field (`undefined` leaves it out). */
   private setValue(field: Field, value: unknown, problem?: string): void {
-    const next = setAt(this.current, field.path, value);
+    // A cleared list item stays in the list, empty
+    const item = typeof field.path[field.path.length - 1] === "number";
+    const next = setAt(
+      this.current,
+      field.path,
+      item && value === undefined ? emptyValue(field) : value
+    );
     this.current = isObject(next) ? next : {};
     this.touched = new Set(this.touched).add(field.pointer);
     const localErrors = new Map(this.localErrors);
@@ -342,7 +407,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
   /** The field that shows an error: at its pointer, or the nearest above. */
   private fieldFor(pointer: string): Field | undefined {
     let best: Field | undefined;
-    for (const field of allFields(this.fields)) {
+    for (const field of this.liveFields()) {
       if (
         within(pointer, field.pointer) &&
         (!best || field.pointer.length > best.pointer.length)
@@ -366,13 +431,13 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       messages.set(pointer, list);
     };
     const pointers = new Set(
-      [...allFields(this.fields)].map((field) => field.pointer)
+      [...this.liveFields()].map((field) => field.pointer)
     );
     for (const error of this.errors) {
       let placed = false;
       if (error.keyword === "required") {
         const object = getAt(this.current, parsePointer(error.pointer));
-        for (const field of allFields(this.fields)) {
+        for (const field of this.liveFields()) {
           const parent = field.pointer.slice(0, field.pointer.lastIndexOf("/"));
           if (
             parent === error.pointer &&
@@ -555,7 +620,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
               ? html`<span class="text-destructive"> *</span>`
               : nothing}
           </ecc-utils-design-label>`}
-      ${this.renderControl(field, id, fieldMessages.length > 0)}
+      ${this.renderControl(field, id, fieldMessages.length > 0, messages)}
       ${this.renderNullToggle(field)} ${this.renderDescription(field)}
       ${renderMessages(fieldMessages)}
     </div>`;
@@ -597,7 +662,12 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     </label>`;
   }
 
-  private renderControl(field: Field, id: string, invalid: boolean) {
+  private renderControl(
+    field: Field,
+    id: string,
+    invalid: boolean,
+    messages: Map<string, string[]>
+  ): unknown {
     const value = getAt(this.current, field.path);
     const raw = this.rawText.get(field.pointer);
     switch (field.control) {
@@ -663,6 +733,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         );
       case "json":
         return this.renderJson(field, id, value, raw, invalid);
+      case "list":
+        return this.renderList(field, messages);
+      case "union":
+        return this.renderUnion(field, id, messages);
       case "textarea":
         return html`<ecc-utils-design-textarea
           id=${id}
@@ -787,6 +861,90 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         this.setValue(field, text === "" ? undefined : text);
       }}
     ></ecc-utils-design-input>`;
+  }
+
+  private renderList(field: Field, messages: Map<string, string[]>) {
+    const items = this.itemsOf(field);
+    const { minItems, maxItems } = field.schema;
+    const canAdd = typeof maxItems !== "number" || items.length < maxItems;
+    const canRemove = typeof minItems !== "number" || items.length > minItems;
+    const list = getAt(this.current, field.path);
+    return html`<div class="space-y-2" data-list=${field.pointer}>
+      ${items.map(
+        (item, i) => html`<div class="flex items-start gap-2" data-item>
+          <div class="flex-1">${this.renderField(item, messages)}</div>
+          <button
+            type="button"
+            class="mt-6 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
+            aria-label=${`Remove ${item.title}`}
+            data-remove
+            ?disabled=${!canRemove}
+            @click=${() => {
+              const next = (Array.isArray(list) ? list : []).filter(
+                (_, j) => j !== i
+              );
+              this.setValue(field, next.length ? next : undefined);
+            }}
+          >
+            Remove
+          </button>
+        </div>`
+      )}
+      <button
+        type="button"
+        class="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted disabled:opacity-50"
+        data-add
+        ?disabled=${!canAdd}
+        @click=${() => {
+          const current = Array.isArray(list) ? list : [];
+          const item = describeItem(this.document, field, current.length);
+          this.setValue(field, [...current, emptyValue(item)]);
+        }}
+      >
+        Add
+      </button>
+    </div>`;
+  }
+
+  private renderUnion(
+    field: Field,
+    id: string,
+    messages: Map<string, string[]>
+  ): unknown {
+    const branches = branchesOf(field);
+    const index = this.branchOf(field);
+    const branch = describeBranch(this.document, field, index);
+    return html`<div class="space-y-2" data-union=${field.pointer}>
+      <select
+        id=${id}
+        class="h-9 rounded-md border border-input bg-transparent px-2 text-sm"
+        aria-label=${`Form of ${field.title}`}
+        data-branch
+        .value=${String(index)}
+        @change=${(e: Event) => {
+          const next = Number((e.target as HTMLSelectElement).value);
+          this.branches = new Map(this.branches).set(field.pointer, next);
+          const chosen = describeBranch(this.document, field, next);
+          this.setRaw(chosen, undefined);
+          this.setValue(field, defaultOf(chosen));
+        }}
+      >
+        ${branches.map(
+          (b, i) =>
+            html`<option value=${String(i)} ?selected=${i === index}>
+              ${branchLabel(this.document, b, i)}
+            </option>`
+        )}
+      </select>
+      ${branch.control === "group"
+        ? branch.children.map((child) => this.renderField(child, messages))
+        : this.renderControl(
+            { ...branch, pointer: field.pointer },
+            `${id}-value`,
+            (messages.get(field.pointer) ?? []).length > 0,
+            messages
+          )}
+    </div>`;
   }
 
   private renderSlider(

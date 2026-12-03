@@ -33,7 +33,9 @@ export type ControlKind =
   | "typeahead"
   | "color"
   | "tags"
-  | "file";
+  | "file"
+  | "list"
+  | "union";
 
 /** One input of the form. */
 export interface Field {
@@ -166,6 +168,12 @@ export function choicesOf(schema: Schema): unknown[] | undefined {
 export function controlByType(schema: Schema): ControlKind {
   const { type } = typeOf(schema);
   if (choicesOf(schema)) return "select";
+  if (
+    type === undefined &&
+    (Array.isArray(schema.anyOf) || Array.isArray(schema.oneOf))
+  ) {
+    return "union";
+  }
   switch (type) {
     case "boolean":
       return "checkbox";
@@ -180,6 +188,10 @@ export function controlByType(schema: Schema): ControlKind {
       return "text";
     case "object":
       return isObject(schema.properties) ? "group" : "json";
+    case "array":
+      return isObject(schema.items) && !("prefixItems" in schema)
+        ? "list"
+        : "json";
     default:
       return "json";
   }
@@ -466,4 +478,80 @@ export function* allFields(fields: Field[]): Generator<Field> {
     yield field;
     yield* allFields(field.children);
   }
+}
+
+/** The JSON value that a new list item or a chosen branch starts from. */
+export function emptyValue(field: Field): unknown {
+  const fallback = defaultOf(field);
+  if (fallback !== undefined) return fallback;
+  if (field.choices && field.choices.length > 0) return field.choices[0];
+  switch (field.type) {
+    case "string":
+      return "";
+    case "boolean":
+      return false;
+    case "object":
+      return {};
+    case "array":
+      return [];
+    default:
+      return null;
+  }
+}
+
+/** Describes item `index` of a list input. */
+export function describeItem(
+  document: Schema,
+  list: Field,
+  index: number
+): Field {
+  return describeField(
+    document,
+    list.schema.items,
+    `Item ${index + 1}`,
+    [...list.path, index],
+    true,
+    list.path.length + 1
+  );
+}
+
+/** The branches of a union input (`anyOf` or `oneOf`). */
+export function branchesOf(field: Field): unknown[] {
+  const { anyOf, oneOf } = field.schema;
+  if (Array.isArray(anyOf)) return anyOf;
+  if (Array.isArray(oneOf)) return oneOf;
+  return [];
+}
+
+/** Describes branch `index` of a union input, at the union's location. */
+export function describeBranch(
+  document: Schema,
+  union: Field,
+  index: number
+): Field {
+  const branch = branchesOf(union)[index];
+  const field = describeField(
+    document,
+    branch,
+    union.name,
+    union.path,
+    union.required,
+    union.path.length + 1
+  );
+  return { ...field, title: union.title };
+}
+
+/** A label of a union branch: its title, else its type, else its number. */
+export function branchLabel(
+  document: Schema,
+  branch: unknown,
+  index: number
+): string {
+  const schema = resolve(document, branch);
+  if (typeof schema.title === "string" && schema.title !== "") {
+    return schema.title;
+  }
+  const { type } = typeOf(schema);
+  if (isObject(schema["x-ga4gh-file"])) return "File";
+  return type ? type[0].toUpperCase() + type.slice(1) : `Option ${index + 1}`;
 }
