@@ -29,3 +29,13 @@ The checks use [@hyperjump/json-schema](https://github.com/hyperjump-io/json-sch
 </Callout>
 
 The validator sits behind a small internal interface (`IoSchemaValidator`), so that another library could replace it without changing the components.
+
+## File references
+
+JSON Schema can't check the values of file references (`x-ga4gh-file`), so the components check them by the profile's rules (see [Values](https://ga4gh-io-schema.readthedocs.io/en/latest/specification/files/#values)) before a value is used:
+
+- A URI must have a scheme on the deployment's allow-list (`allowedSchemes` of the components, default `drs https`), narrowed by the file reference's own `schemes`, which never extend it. `javascript`, `data`, `file` and other schemes that run code or refer to local data are always refused.
+- Inputs may also be relative paths (files attached to the run request), but only where the file reference has no `schemes`: no `..` segments (also not percent-encoded), no leading `~`, `//` or `\\`, and no absolute paths.
+- Control characters and leading or trailing whitespace are refused, as they could hide a scheme.
+
+Outputs must be absolute URIs. The checks pass the profile's test vectors for file reference values (`tests/vectors/file-values`).

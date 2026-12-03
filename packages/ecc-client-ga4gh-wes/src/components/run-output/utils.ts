@@ -8,6 +8,8 @@
  * "Rendering schemas and outputs" in `docs/security.md`.
  */
 
+import { fileOf, isFileReference } from "../../io-schema/files.js";
+
 /** The schema of one output (a property of `outputs` of an IO schema). */
 export type OutputSchema = Record<string, unknown>;
 
@@ -26,26 +28,13 @@ export type OutputEntry =
     }
   | { type: "value"; value: unknown };
 
-/** Schemes allowed when the app sets no allow-list. */
-export const DEFAULT_ALLOWED_SCHEMES: readonly string[] = ["drs", "https"];
-
-/**
- * Schemes that run code in a browser or refer to local data. They are never
- * allowed, whatever the allow-list says (the list of the profile's
- * meta-schema for `schemes`).
- */
-export const FORBIDDEN_SCHEMES: readonly string[] = [
-  "javascript",
-  "vbscript",
-  "livescript",
-  "data",
-  "blob",
-  "filesystem",
-  "file",
-  "jar",
-  "view-source",
-  "about",
-];
+export {
+  DEFAULT_ALLOWED_SCHEMES,
+  FORBIDDEN_SCHEMES,
+  checkOutputUri,
+  fileOf,
+  isFileReference,
+} from "../../io-schema/files.js";
 
 /**
  * Content Security Policy of HTML outputs: no external loads, inline styles
@@ -55,58 +44,9 @@ export const HTML_OUTPUT_CSP =
   "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
 const VIEWERS: readonly string[] = ["table-viewer", "html-viewer"];
-const SCHEME = /^([A-Za-z][A-Za-z0-9+.-]*):/;
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001F\u007F]/;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Whether a schema is a file reference (`x-ga4gh-file`). */
-export const isFileReference = (schema: unknown): schema is OutputSchema =>
-  isObject(schema) &&
-  schema.type === "string" &&
-  isObject(schema["x-ga4gh-file"]);
-
-/** The `x-ga4gh-file` annotation of a file reference. */
-export const fileOf = (schema: OutputSchema): Record<string, unknown> =>
-  schema["x-ga4gh-file"] as Record<string, unknown>;
-
-/**
- * Checks the URI of an output before it is fetched or offered for
- * download.
- *
- * @param uri - The value of the file reference.
- * @param allowedSchemes - The allow-list of the deployment.
- * @param fileSchemes - `schemes` of the file reference, which narrows the
- *   allow-list but never extends it.
- * @returns Why the URI is refused, or `null` if it is allowed.
- */
-export function checkOutputUri(
-  uri: unknown,
-  allowedSchemes: readonly string[],
-  fileSchemes?: unknown
-): string | null {
-  if (typeof uri !== "string") return "The value isn't a URI.";
-  if (CONTROL.test(uri) || uri.trim() !== uri) {
-    return "The URI contains control characters or surrounding whitespace.";
-  }
-  const match = SCHEME.exec(uri);
-  if (!match) return "The value is a path, not an absolute URI.";
-  const scheme = match[1].toLowerCase();
-  const allowed = allowedSchemes.map((s) => s.toLowerCase());
-  const narrowed = Array.isArray(fileSchemes)
-    ? fileSchemes.map((s) => String(s).toLowerCase())
-    : null;
-  if (
-    FORBIDDEN_SCHEMES.includes(scheme) ||
-    !allowed.includes(scheme) ||
-    (narrowed !== null && !narrowed.includes(scheme))
-  ) {
-    return `The scheme "${scheme}" is not allowed.`;
-  }
-  return null;
-}
 
 /**
  * Whether a URL (absolute, or relative to the page) is an `http:` or
