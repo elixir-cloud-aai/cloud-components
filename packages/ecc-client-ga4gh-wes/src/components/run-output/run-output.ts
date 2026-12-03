@@ -20,6 +20,7 @@ import {
   readLimitedText,
   viewerOf,
 } from "./utils.js";
+import { descriptionTemplate } from "../../io-schema/descriptions.js";
 import "@elixir-cloud/design/components/skeleton/index.js";
 
 const DEFAULT_MAX_ROWS = 1000;
@@ -75,6 +76,12 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       :host {
         display: block;
         width: 100%;
+      }
+
+      /* Markdown descriptions stay on the row's one line */
+      [data-description] p {
+        display: inline;
+        margin: 0;
       }
     `,
   ];
@@ -662,8 +669,8 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
         >
           ${secondary}${secondary && description ? " · " : ""}<span
             data-description
-            .textContent=${description}
-          ></span>
+            >${descriptionTemplate(this.schema, this.allowedSchemes)}</span
+          >
         </div>
       </div>
       ${options.value !== undefined ? options.value : actions}

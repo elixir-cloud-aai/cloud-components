@@ -39,3 +39,9 @@ JSON Schema can't check the values of file references (`x-ga4gh-file`), so the c
 - Control characters and leading or trailing whitespace are refused, as they could hide a scheme.
 
 Outputs must be absolute URIs. The checks pass the profile's test vectors for file reference values (`tests/vectors/file-values`).
+
+## Descriptions
+
+Titles, descriptions and `enum` values of IO schemas are always shown as text, never as markup.
+
+Descriptions with `"x-ga4gh-description-format": "markdown"` are shown as plain text, which the profile allows. The package also has a renderer for the profile's Markdown subset (raw HTML shown as escaped text, images as their alt text, links only with a scheme from `allowedSchemes`, which open in a new window; of GFM only tables, strikethrough and autolinks), built on [markdown-it](https://github.com/markdown-it/markdown-it). It is switched off until the maintainers decide whether the components render Markdown.
