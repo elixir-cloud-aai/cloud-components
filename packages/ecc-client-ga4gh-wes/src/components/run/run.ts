@@ -874,7 +874,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       notices.push(
         ECCClientGa4ghWesRun.renderNotice(
           "unconverted",
-          `Not shown, as their files can't be located: ${list(
+          `Not shown, as they can't be converted: ${list(
             result.unconverted.map(
               ({ output, reason }) => `${output} (${reason})`
             )

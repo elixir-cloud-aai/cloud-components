@@ -86,7 +86,7 @@ Without an IO schema, the Outputs tab shows `RunLog.outputs` as the server repor
 - Outputs of a run that didn't complete are shown with a warning that they may be incomplete; invalid ones are left out and named.
 - Outputs that don't match the schema are kept, with a warning and the errors.
 - Outputs that the engine reports but the schema doesn't declare, and listed files that no output found ("Other files"), are shown without a description; outputs that weren't produced are named.
-- Outputs whose files can't be located, globs that match several files, and listed files with unsafe paths are named in notices.
+- Outputs that can't be converted (e.g. files that can't be located, or values nested too deeply), globs that match several files, and listed files with unsafe paths are named in notices.
 - If the outputs can't be normalised (e.g. an unsupported shape, or a schema that doesn't conform to the profile), the tab says why and shows them as reported.
 
 Where the server keeps the run's files is deployment knowledge: `outputOptions` gives it (`outputDir`, `localDir`, `files`), or a function of the run log that returns it, also as a promise (e.g. to fetch a listing). The outputs are normalised again whenever `ioSchema` or `outputOptions` changes, so pass the same object or function between renders (in React, define it outside the component or memoise it). The normaliser and the output element are loaded when they are first needed.
