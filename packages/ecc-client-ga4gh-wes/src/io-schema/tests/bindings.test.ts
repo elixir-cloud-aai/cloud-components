@@ -287,6 +287,16 @@ describe("toWorkflowParams", () => {
     expect(error).to.be.instanceOf(TranslationError);
   });
 
+  it("rejects conditional subschemas outside schema keywords", async () => {
+    const schema = ioSchema(
+      { properties: { a: { $ref: "#/x-lib/s" } } },
+      undefined,
+      { "x-lib": { s: { anyOf: [{ type: "integer" }, { type: "string" }] } } }
+    );
+    const error = await rejection(toWorkflowParams(schema, { a: 1 }));
+    expect(error).to.be.instanceOf(TranslationError);
+  });
+
   it("keeps a member named __proto__ as a key", async () => {
     const schema = ioSchema({});
     const params = await toWorkflowParams(

@@ -333,7 +333,16 @@ class Translator {
         "The schema applies subschemas conditionally inside an embedded $id resource, which the translation doesn't support."
       );
     }
-    return this.validateAt(scope.pointer, value);
+    try {
+      return this.validateAt(scope.pointer, value);
+    } catch (err) {
+      // E.g. a subschema under a keyword that isn't a schema keyword
+      throw new TranslationError(
+        `The schema applies a subschema conditionally where the validator can't check it (${
+          scope.pointer
+        }): ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
   }
 
   /** The subschema that a `$ref` names, within the document. */

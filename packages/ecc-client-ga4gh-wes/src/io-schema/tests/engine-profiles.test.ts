@@ -73,6 +73,9 @@ describe("conquestEngineProfile", () => {
       ["NFL", `https://raw.githubusercontent.com/org/repo/${SHA}/main.nf\n-x`],
       ["NFL", `https://raw.githubusercontent.com/org/repo/${SHA}/a\\b.nf`],
       ["NFL", `https://raw.githubusercontent.com/org/repo/${SHA}/-main.nf`],
+      ["NFL", `https://raw.githubusercontent.com/org/repo/${SHA}/a\u202eb.nf`],
+      ["NFL", `https://raw.githubusercontent.com/org/repo/${SHA}/a\u0085b.nf`],
+      ["NFL", `https://raw.githubusercontent.com/org/repo/${SHA}/ main.nf`],
     ];
     for (const [descriptorType, primaryDescriptorUrl] of refused) {
       expect(

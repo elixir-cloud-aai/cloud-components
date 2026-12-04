@@ -80,13 +80,14 @@ function parseGitHubFile(url: string): GitHubFile {
   }
   if (
     path.includes("%") ||
-    // eslint-disable-next-line no-control-regex
-    /[\u0000-\u001F\u007F\\]/.test(path) ||
+    // Control, format (e.g. bidi overrides) and separator characters
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\\]/u.test(path) ||
+    path.split("/").some((segment) => segment.trim() !== segment) ||
     path.split("/").some((segment) => segment.startsWith("-")) ||
     path.split("/").some((segment) => ["", ".", ".."].includes(segment))
   ) {
     throw new Error(
-      "The path of the primary descriptor has empty, '.' or '..' segments, or percent-encoding."
+      "The path of the primary descriptor has empty, '.' or '..' segments, segments that start with '-' or with or end in whitespace, percent-encoding, backslashes, or control or format characters."
     );
   }
   return {
