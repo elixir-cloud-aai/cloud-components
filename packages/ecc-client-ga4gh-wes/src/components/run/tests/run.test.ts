@@ -360,3 +360,27 @@ describe("ecc-client-ga4gh-wes-run outputs", () => {
     expect(shown(el)).to.deep.equal([{ name: "counts", value: 1 }]);
   });
 });
+
+describe("ecc-client-ga4gh-wes-run attributes", () => {
+  it("takes the run ID from the run-id attribute", async () => {
+    const provider = new FakeProvider(runLog("RUNNING", {}));
+    const requested: string[] = [];
+    const getRunLog = provider.getRunLog.bind(provider);
+    provider.getRunLog = async (id: string) => {
+      requested.push(id);
+      return getRunLog();
+    };
+    const el = await fixture<ECCClientGa4ghWesRun>(
+      html`<ecc-client-ga4gh-wes-run
+        run-id="run-9"
+        .provider=${provider}
+      ></ecc-client-ga4gh-wes-run>`
+    );
+    expect(el.runId).to.equal("run-9");
+    await waitUntil(() => requested.length > 0, "the run wasn't fetched");
+    expect(requested[0]).to.equal("run-9");
+    el.runId = "run-10";
+    await el.updateComplete;
+    expect(el.getAttribute("run-id")).to.equal("run-10");
+  });
+});
