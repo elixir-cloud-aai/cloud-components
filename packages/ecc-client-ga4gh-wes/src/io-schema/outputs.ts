@@ -21,10 +21,9 @@ import {
   valueAt,
 } from "./pointer.js";
 import { FINAL_STATES } from "./states.js";
+import { encodeSegment } from "./trs.js";
 import { checkIoSchema } from "./validator.js";
 import type { OutputsValidator, ValidationError } from "./validator.js";
-
-export { FINAL_STATES };
 
 /** Conformance of the outputs of a run (see `NormalisedOutputs`). */
 export type Conformance = "conformant" | "non-conformant" | "partial";
@@ -174,13 +173,6 @@ function byCodePoint(a: string, b: string): number {
   return x.length - y.length;
 }
 
-/** Percent-encodes all but the unreserved characters of RFC 3986. */
-const encodeSegment = (segment: string): string =>
-  encodeURIComponent(segment).replace(
-    /[!'()*]/g,
-    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`
-  );
-
 /** Decodes percent-encoding strictly (valid escapes, UTF-8). */
 function decodeStrict(text: string): string {
   if (BAD_ESCAPE.test(text))
@@ -192,7 +184,14 @@ function decodeStrict(text: string): string {
   }
 }
 
-/** Resolves the references of an IO schema within the document. */
+/**
+ * Resolves the references of an IO schema within the document. Unlike
+ * `resolve()` of `fields.ts` (which merges a missing target into `{}` for
+ * the form) and the fail-closed walk of `bindings.ts` (which throws), the
+ * normaliser follows the reference implementation: a reference that
+ * doesn't resolve, or whose target lies in an embedded `$id` resource,
+ * keeps the value as it is, for validation to report.
+ */
 class Resolver {
   private readonly base?: string;
 
@@ -257,6 +256,48 @@ class Resolver {
   }
 }
 
+/**
+ * The schema of an output as a viewer needs it: local references followed
+ * (the referencing schema's own keywords, e.g. `title`, override the
+ * target's), a single branch besides `null` unwrapped, and the same for
+ * `items` and `additionalProperties`, so that file references are seen
+ * where the normaliser found them.
+ */
+export function displaySchema(document: unknown, schema: unknown): unknown {
+  if (!isObject(document)) return schema;
+  const resolver = new Resolver(document);
+  const flatten = (value: unknown, depth: number): unknown => {
+    let current = value;
+    for (let step = 0; step < MAX_REFS && isObject(current); step += 1) {
+      const { $ref, ...ownKeywords } = current;
+      if (typeof $ref === "string" && !hasShape(current)) {
+        const target = resolver.lookup($ref);
+        if (!isObject(target)) break;
+        current = { ...target, ...ownKeywords };
+      } else {
+        // eslint-disable-next-line no-use-before-define
+        const branch = singleBranch(current);
+        if (!isObject(branch)) break;
+        const rest = Object.fromEntries(
+          Object.entries(current).filter(
+            ([keyword]) => keyword !== "anyOf" && keyword !== "oneOf"
+          )
+        );
+        current = { ...branch, ...rest };
+      }
+    }
+    if (!isObject(current) || depth >= 2) return current;
+    const result: Record<string, unknown> = { ...current };
+    for (const keyword of ["items", "additionalProperties"]) {
+      if (isObject(result[keyword])) {
+        result[keyword] = flatten(result[keyword], depth + 1);
+      }
+    }
+    return result;
+  };
+  return flatten(schema, 0);
+}
+
 /** Whether a schema has a shape of its own (see `SHAPE`). */
 function hasShape(schema: Schema): boolean {
   return SHAPE.some((keyword) => keyword in schema);
@@ -279,7 +320,8 @@ function singleBranch(schema: Schema): unknown {
 }
 
 /** The output schemas of an IO schema (`outputs.properties`), by name. */
-function outputProperties(schema: Schema): Record<string, unknown> {
+export function outputProperties(schema: unknown): Record<string, unknown> {
+  if (!isObject(schema)) return {};
   const properties = isObject(schema.properties) ? schema.properties : {};
   const outputs = own(properties, "outputs") ? properties.outputs : undefined;
   return isObject(outputs) && isObject(outputs.properties)
@@ -720,14 +762,33 @@ function takeGlob(
   else put(result.ambiguous, name, uris);
 }
 
-/** The strings in a JSON value, at any depth. */
-function* strings(value: unknown): Generator<string> {
-  if (typeof value === "string") yield value;
-  else if (Array.isArray(value)) {
-    for (const item of value) yield* strings(item);
-  } else if (isObject(value)) {
-    for (const item of Object.values(value)) yield* strings(item);
+/** Whether a JSON value is nested more than `MAX_DEPTH` levels deep. */
+function tooDeep(value: unknown): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [item, depth] = stack.pop() as [unknown, number];
+    if (Array.isArray(item) || isObject(item)) {
+      if (depth >= MAX_DEPTH) return true;
+      for (const child of Object.values(item)) stack.push([child, depth + 1]);
+    }
   }
+  return false;
+}
+
+/** The strings in a JSON value, up to `MAX_DEPTH` levels deep. */
+function strings(value: unknown): Set<string> {
+  // Iterative and bounded: values that the normaliser keeps as they are
+  // can be nested deeper than the stack allows
+  const found = new Set<string>();
+  const stack: [unknown, number][] = [[value, 0]];
+  while (stack.length > 0) {
+    const [item, depth] = stack.pop() as [unknown, number];
+    if (typeof item === "string") found.add(item);
+    else if (depth < MAX_DEPTH && (Array.isArray(item) || isObject(item))) {
+      for (const child of Object.values(item)) stack.push([child, depth + 1]);
+    }
+  }
+  return found;
 }
 
 /**
@@ -926,6 +987,8 @@ export async function normaliseOutputs(
       const value = named.get(engineName);
       if (value !== null && value !== undefined) {
         try {
+          // The validator recurses into values: refuse what's too deep
+          if (tooDeep(value)) throw new Unconvertible("nested too deeply");
           put(result.outputs, name, convert(value, prop, resolver, context));
         } catch (error) {
           if (!(error instanceof Unconvertible)) throw error;
@@ -946,7 +1009,7 @@ export async function normaliseOutputs(
     if (!engineNameSet.has(engineName))
       put(result.undeclared, engineName, value);
   }
-  const found = new Set(strings(result.outputs));
+  const found = strings(result.outputs);
   result.unmatchedFiles = [...checked]
     .filter(([key]) => !covered.has(key))
     .map(([, segments]) => buildUri(base as string, segments))

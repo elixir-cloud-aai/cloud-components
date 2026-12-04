@@ -53,11 +53,8 @@ export type {
   EngineProfile,
   EngineProfileContext,
 } from "../io-schema/engine-profiles.js";
-export {
-  FINAL_STATES,
-  NormalisationError,
-  normaliseOutputs,
-} from "../io-schema/outputs.js";
+export { NormalisationError, normaliseOutputs } from "../io-schema/outputs.js";
+export { FINAL_STATES } from "../io-schema/states.js";
 export type {
   Conformance,
   NormalisedOutputs,

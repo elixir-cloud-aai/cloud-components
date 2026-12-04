@@ -1,6 +1,7 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { expect } from "@open-wc/testing";
 import {
+  displaySchema,
   matchGlob,
   NormalisationError,
   normaliseOutputs,
@@ -451,6 +452,45 @@ describe("normaliseOutputs", () => {
     } finally {
       setIoSchemaValidator(original);
     }
+  });
+});
+
+describe("normaliseOutputs limits", () => {
+  it("reports deeply nested values without exhausting the stack", async () => {
+    let deep: unknown = ["x"];
+    for (let i = 0; i < 6000; i += 1) deep = [deep];
+    const result = await normaliseOutputs(
+      ioSchema({ properties: { r: { type: "array", items: FILE } } }),
+      { state: "COMPLETE", outputs: { r: deep } }
+    );
+    expect(result.unconverted.map(({ output }) => output)).to.deep.equal(["r"]);
+  });
+});
+
+describe("displaySchema", () => {
+  it("follows references and single branches, also of items", () => {
+    const document = {
+      $defs: {
+        file: { ...FILE, title: "A file" },
+        list: { type: "array", items: { $ref: "#/$defs/file" } },
+      },
+    };
+    expect(
+      displaySchema(document, { $ref: "#/$defs/list", title: "Chunks" })
+    ).to.deep.equal({
+      type: "array",
+      title: "Chunks",
+      items: { ...FILE, title: "A file" },
+    });
+    expect(
+      displaySchema(document, {
+        anyOf: [{ $ref: "#/$defs/file" }, { type: "null" }],
+        title: "Optional",
+      })
+    ).to.deep.equal({ ...FILE, title: "Optional" });
+    expect(displaySchema(document, { $ref: "#/nowhere" })).to.deep.equal({
+      $ref: "#/nowhere",
+    });
   });
 });
 

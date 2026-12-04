@@ -16,6 +16,7 @@ import type {
   OutputOptions,
 } from "../../io-schema/outputs.js";
 import { FINAL_STATES } from "../../io-schema/states.js";
+import { DEFAULT_ALLOWED_SCHEMES } from "../../io-schema/files.js";
 import "@elixir-cloud/design/components/table/index.js";
 import "@elixir-cloud/design/components/button/index.js";
 import "@elixir-cloud/design/components/badge/index.js";
@@ -33,14 +34,16 @@ import "@elixir-cloud/design/components/collapsible/index.js";
  * @property {string} baseUrl - Base URL of the WES instance.
  * @property {string} runId - The ID of the workflow run to display.
  * @property {WesProvider} provider - Custom data provider (optional, overrides baseUrl).
- * @property {object} ioSchema - The workflow's GA4GH IO Schema (optional).
+ * @property {unknown} ioSchema - The workflow's GA4GH IO Schema (optional).
  *   With it, the Outputs tab shows the normalised outputs of a run that has
  *   ended, each by its title, description and viewer hint; without it, the
  *   raw `RunLog.outputs`.
  * @property {OutputOptions | Function} outputOptions - What the deployment
  *   knows about where the run keeps its files (`outputDir`, `localDir`,
  *   `files`), or a function of the run log that returns it (also as a
- *   promise), for the output normaliser (optional).
+ *   promise), for the output normaliser (optional). Outputs are
+ *   normalised again when it changes: pass the same object or function
+ *   between renders (e.g. memoised in React).
  * @property {WesOutputProvider} outputProvider - Fetches output files for
  *   viewers and returns download URLs (optional; without it, URIs only).
  * @property {string[]} allowedSchemes - URI schemes of outputs that may be
@@ -64,7 +67,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
   @property({ type: String, reflect: true }) baseUrl = "";
   @property({ type: String, reflect: true }) runId = "";
   @property({ attribute: false }) provider?: WesProvider;
-  @property({ attribute: false }) ioSchema?: Record<string, unknown>;
+  @property({ attribute: false }) ioSchema?: unknown;
   @property({ attribute: false }) outputOptions?:
     | OutputOptions
     | ((runLog: RunLog) => OutputOptions | Promise<OutputOptions>);
@@ -74,6 +77,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
 
   /** The normalised outputs of the run, with the schema */
   @state() private normalised?: NormalisedOutputs;
+  /** The output schemas of `ioSchema`, by name, as the normaliser read them */
+  private declaredOutputs: Record<string, unknown> = {};
   @state() private normalising = false;
   @state() private outputsError?: string;
 
@@ -111,7 +116,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       changed.has("ioSchema") ||
       changed.has("outputOptions")
     ) {
-      this.normaliseOutputs();
+      this.updateOutputs();
     }
   }
 
@@ -120,7 +125,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
    * and the run has ended. The normaliser and the output element are
    * loaded on demand, so pages without a schema don't load the validator.
    */
-  private async normaliseOutputs(): Promise<void> {
+  private async updateOutputs(): Promise<void> {
     this.normalisations += 1;
     const request = this.normalisations;
     const { run, ioSchema, outputOptions } = this;
@@ -131,16 +136,25 @@ export class ECCClientGa4ghWesRun extends LitElement {
     this.normalising = true;
     const current = () => request === this.normalisations;
     try {
-      const [{ normaliseOutputs }] = await Promise.all([
-        import("../../io-schema/outputs.js"),
-        import("../run-output/index.js"),
-      ]);
+      const [{ displaySchema, normaliseOutputs, outputProperties }] =
+        await Promise.all([
+          import("../../io-schema/outputs.js"),
+          import("../run-output/index.js"),
+        ]);
       const options =
         typeof outputOptions === "function"
           ? await outputOptions(run)
           : outputOptions ?? {};
       const result = await normaliseOutputs(ioSchema, run, options);
-      if (current()) this.normalised = result;
+      if (current()) {
+        this.declaredOutputs = Object.fromEntries(
+          Object.entries(outputProperties(ioSchema)).map(([name, schema]) => [
+            name,
+            displaySchema(ioSchema, schema),
+          ])
+        );
+        this.normalised = result;
+      }
     } catch (err) {
       if (current()) {
         this.outputsError = err instanceof Error ? err.message : String(err);
@@ -802,7 +816,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       .schema=${schema as Record<string, unknown>}
       .value=${value}
       .provider=${this.outputProvider}
-      .allowedSchemes=${this.allowedSchemes ?? undefined}
+      .allowedSchemes=${this.allowedSchemes ?? [...DEFAULT_ALLOWED_SCHEMES]}
     ></ecc-client-ga4gh-wes-run-output>`;
   }
 
@@ -908,20 +922,16 @@ export class ECCClientGa4ghWesRun extends LitElement {
         data-loading
       ></ecc-utils-design-skeleton>`;
     }
-    const outputs = this.ioSchema?.properties as
-      | Record<string, Record<string, unknown>>
-      | undefined;
-    const declared =
-      outputs && typeof outputs.outputs?.properties === "object"
-        ? (outputs.outputs.properties as Record<string, unknown>)
-        : {};
+    const declared = this.declaredOutputs;
     const present = Object.keys(declared).filter((name) =>
       Object.prototype.hasOwnProperty.call(result.outputs, name)
     );
     const absent = Object.keys(declared).filter(
       (name) =>
         !present.includes(name) &&
-        !Object.prototype.hasOwnProperty.call(result.removed, name)
+        !Object.prototype.hasOwnProperty.call(result.removed, name) &&
+        !Object.prototype.hasOwnProperty.call(result.ambiguous, name) &&
+        !result.unconverted.some(({ output }) => output === name)
     );
     const undeclared = Object.entries(result.undeclared);
     const empty =

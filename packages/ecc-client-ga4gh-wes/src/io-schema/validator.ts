@@ -400,10 +400,6 @@ async function checkDocument(
   }
   let compiled: Awaited<ReturnType<typeof validate>>;
   let compiledOutputs: Awaited<ReturnType<typeof validate>> | undefined;
-  const outputValidators = new Map<
-    string,
-    Awaited<ReturnType<typeof validate>>
-  >();
   const deciding = new Map<string, Awaited<ReturnType<typeof validate>>>();
   let registered = false;
   try {
@@ -413,12 +409,6 @@ async function checkDocument(
     for (const location of otherLocations(document)) {
       // eslint-disable-next-line no-await-in-loop
       await validate(`${base}${fragment(location)}`);
-    }
-    for (const name of outputNames(document)) {
-      const location = toPointer(["properties", "outputs", "properties", name]);
-      // eslint-disable-next-line no-await-in-loop
-      const validator = await validate(`${base}${fragment(location)}`);
-      outputValidators.set(name, validator);
     }
     if (isObject(document.properties) && "outputs" in document.properties) {
       compiledOutputs = await validate(`${base}#/properties/outputs`);
@@ -458,20 +448,35 @@ async function checkDocument(
     }
     return validator(value as never, "FLAG").valid;
   };
+  const declared = new Set(outputNames(document));
   const validateOutputs: OutputsValidator = (value, name) => {
-    const validator =
-      name === undefined ? compiledOutputs : outputValidators.get(name);
-    if (!validator) return { valid: true, errors: [] };
-    const result = validator(value as never, "BASIC");
+    if (!compiledOutputs) return { valid: true, errors: [] };
+    if (name !== undefined && !declared.has(name)) {
+      return { valid: true, errors: [] };
+    }
+    // One output is validated as the only member of the outputs object,
+    // keeping only the errors at or below it (no `required`): no subschema
+    // is compiled by a name that would have to survive a URI fragment
+    const instance: Record<string, unknown> = {};
+    if (name !== undefined) {
+      Object.defineProperty(instance, name, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
+    const target = name === undefined ? value : instance;
+    const result = compiledOutputs(target as never, "BASIC");
     if (result.valid) return { valid: true, errors: [] };
     const prefix = name === undefined ? "" : toPointer([name]);
-    return {
-      valid: false,
-      errors: toErrors(result.errors, value, valuesLocation).map((error) => ({
-        ...error,
-        pointer: prefix + error.pointer,
-      })),
-    };
+    const errors = toErrors(result.errors, target, valuesLocation).filter(
+      (error) =>
+        name === undefined ||
+        error.pointer === prefix ||
+        error.pointer.startsWith(`${prefix}/`)
+    );
+    return { valid: errors.length === 0, errors };
   };
   return {
     valid: true,

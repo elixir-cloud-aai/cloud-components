@@ -82,13 +82,14 @@ This example shows the details for a specific workflow run ID.
 
 Without an IO schema, the Outputs tab shows `RunLog.outputs` as the server reports it. With the workflow's [IO schema](../io-schema) (`ioSchema`), it shows the [normalised outputs](../io-schema#run-outputs) of a run that has ended: each output by its title and description, with its viewer hint (a table, an HTML report in a sandboxed frame) and download, as [`ecc-client-ga4gh-wes-run-output`](./run-output) shows it. Only URIs with a scheme from `allowedSchemes` are fetched or offered for download, through `outputProvider`.
 
+- While the run hasn't ended, the tab says that outputs are shown when it has (without the raw outputs).
 - Outputs of a run that didn't complete are shown with a warning that they may be incomplete; invalid ones are left out and named.
 - Outputs that don't match the schema are kept, with a warning and the errors.
 - Outputs that the engine reports but the schema doesn't declare, and listed files that no output found ("Other files"), are shown without a description; outputs that weren't produced are named.
 - Outputs whose files can't be located, globs that match several files, and listed files with unsafe paths are named in notices.
 - If the outputs can't be normalised (e.g. an unsupported shape, or a schema that doesn't conform to the profile), the tab says why and shows them as reported.
 
-Where the server keeps the run's files is deployment knowledge: `outputOptions` gives it (`outputDir`, `localDir`, `files`), or a function of the run log that returns it, also as a promise (e.g. to fetch a listing). The normaliser and the output element are loaded when they are first needed.
+Where the server keeps the run's files is deployment knowledge: `outputOptions` gives it (`outputDir`, `localDir`, `files`), or a function of the run log that returns it, also as a promise (e.g. to fetch a listing). The outputs are normalised again whenever `ioSchema` or `outputOptions` changes, so pass the same object or function between renders (in React, define it outside the component or memoise it). The normaliser and the output element are loaded when they are first needed.
 
 This preview uses a provider that returns a run of the profile's demo workflow (WDL), as miniwdl reports it (local paths), from a completed or a failed run:
 
@@ -102,7 +103,12 @@ This preview uses a provider that returns a run of the profile's demo workflow (
     import React from 'react';
     import { ECCClientGa4ghWesRun } from '@elixir-cloud/wes/react';
     import { RestWesProvider } from '@elixir-cloud/wes/providers';
-    import type { WesOutputProvider } from '@elixir-cloud/wes/providers';
+    import type { RunLog, WesOutputProvider } from '@elixir-cloud/wes/providers';
+
+    // Defined once, so that the outputs aren't normalised on every render
+    const outputOptions = (runLog: RunLog) => ({
+      outputDir: `s3://bucket/runs/${runLog.run_id}`,
+    });
 
     export default function RunOutputs({
       schema,
@@ -120,9 +126,7 @@ This preview uses a provider that returns a run of the profile's demo workflow (
           provider={provider}
           runId="placeholder-run-id"
           ioSchema={schema}
-          outputOptions={(runLog) => ({
-            outputDir: `s3://bucket/runs/${runLog.run_id}`,
-          })}
+          outputOptions={outputOptions}
           outputProvider={outputProvider}
           allowedSchemes={['drs', 'https', 's3']}
         />

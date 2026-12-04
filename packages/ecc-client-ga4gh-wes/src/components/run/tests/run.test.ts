@@ -172,6 +172,58 @@ describe("ecc-client-ga4gh-wes-run outputs", () => {
     expect(output?.allowedSchemes).to.deep.equal(["s3"]);
   });
 
+  it("shows outputs declared by reference as files", async () => {
+    const el = await render(
+      runLog("COMPLETE", {
+        "demo.chunks": [`${OUTPUT_DIR}/c1.txt`, `${OUTPUT_DIR}/c2.txt`],
+      }),
+      {
+        ioSchema: {
+          ...SCHEMA,
+          properties: {
+            inputs: { type: "object" },
+            outputs: {
+              type: "object",
+              properties: { chunks: { $ref: "#/$defs/list" } },
+            },
+          },
+          $defs: {
+            list: {
+              type: "array",
+              title: "Chunks",
+              items: { $ref: "#/$defs/f" },
+            },
+            f: FILE,
+          },
+        },
+      }
+    );
+    await waitUntil(() => shown(el).length > 0);
+    const output = el.shadowRoot?.querySelector<ECCClientGa4ghWesRunOutput>(
+      "ecc-client-ga4gh-wes-run-output"
+    );
+    expect(output?.schema).to.deep.equal({
+      type: "array",
+      title: "Chunks",
+      items: FILE,
+    });
+    await waitUntil(
+      () => output?.shadowRoot?.querySelectorAll("[data-entry]").length === 2
+    );
+  });
+
+  it("passes the default allowed schemes when none are set", async () => {
+    const el = await render(
+      runLog("COMPLETE", { "demo.report": `${OUTPUT_DIR}/r.html` }),
+      { ioSchema: SCHEMA }
+    );
+    await waitUntil(() => shown(el).length > 0);
+    const output = el.shadowRoot?.querySelector<ECCClientGa4ghWesRunOutput>(
+      "ecc-client-ga4gh-wes-run-output"
+    );
+    expect(output?.allowedSchemes).to.deep.equal(["drs", "https"]);
+  });
+
   it("warns about the outputs of a run that didn't complete", async () => {
     const el = await render(
       runLog("EXECUTOR_ERROR", { "demo.report": 42, "demo.counts": 1 }),
