@@ -477,6 +477,26 @@ describe("names with '#'", () => {
       )
     ).to.include({ schemaPointer: "/$defs/x#y" });
   });
+
+  it("validates at deciding locations under such names", async () => {
+    const result = await checkIoSchema(document);
+    if (!result.valid) throw new Error(JSON.stringify(result.errors));
+    const at = (pointer: string, value: unknown) =>
+      result.validateAt?.(pointer, value);
+    const inputs = "/properties/inputs/properties";
+    expect(at(`${inputs}/in#1/anyOf/1`, 3)).to.equal(true);
+    expect(at(`${inputs}/in#1/anyOf/1`, "x")).to.equal(false);
+    const rec = `${inputs}/rec#/properties`;
+    expect(at(`${rec}/a#b/oneOf/0`, "s")).to.equal(true);
+    expect(at(`${rec}/a#b/oneOf/0`, 1)).to.equal(false);
+    expect(at(`${rec}/c#d/if`, "s")).to.equal(true);
+    expect(at(`${rec}/c#d/if`, 1)).to.equal(false);
+    expect(at(`${rec}/e#f/contains`, 1)).to.equal(true);
+    expect(at(`${rec}/e#f/contains`, 2)).to.equal(false);
+    expect(at("/properties/outputs/properties/x#y/anyOf/0", null)).to.equal(
+      true
+    );
+  });
 });
 
 describe("references in annotation schemas", () => {
