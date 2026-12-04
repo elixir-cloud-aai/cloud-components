@@ -77,9 +77,9 @@ This example shows the basic form for creating a new workflow run.
 
 ### Schema mode
 
-With an IO schema and the TRS tool version to run, the form shows the workflow's inputs ([`ecc-client-ga4gh-wes-io-form`](./io-form)) instead of the raw fields, and the workflow that will run: its type and language version (from the schema's `x-ga4gh-workflow`, else the first version of the TRS tool version that the service runs, else the first version of the TRS tool version) and the workflow URL (the plain primary descriptor in TRS). It says when the WES service doesn't run the workflow's type or version (from its `service-info`), and submits only valid values.
+With an IO schema and the TRS tool version to run, the form shows the workflow's inputs ([`ecc-client-ga4gh-wes-io-form`](./io-form)) instead of the raw fields, and the workflow that will run: its type and language version (from the schema's `x-ga4gh-workflow`, else the first version of the TRS tool version that the service runs, else the first version of the TRS tool version) and the workflow URL (the plain primary descriptor in TRS). It says when the WES service doesn't run the workflow's type or version (from its `service-info`; if that can't be loaded, schema mode doesn't submit), and submits only valid values. When `ioSchema` is replaced, the values of the old form are dropped and the run can be submitted once the new form has valid values. The I/O form element is loaded on demand; if it can't be loaded, the error shows in the form's error area.
 
-On submit, the values are translated into `workflow_params` by the profile's engine binding for the descriptor type (`NFL`, `SMK`, `WDL`, `CWL`); values that the binding refuses (e.g. a file reference with a scheme that isn't allowed) are shown as `<JSON Pointer>: <message>`, and `ecc-run-create-failed` is fired with that text. The engine parameters, tags and attachments of the advanced section are added. An `engineProfile` then adapts the request to a particular WES server.
+On submit, the values are translated into `workflow_params` by the profile's engine binding for the descriptor type (`NFL`, `SMK`, `WDL`, `CWL`); values that the binding refuses (e.g. a file reference with a scheme that isn't allowed) are shown as `<JSON Pointer>: <message>`, and `ecc-run-create-failed` is fired with that text. The engine parameters (a JSON object of strings), tags (unique keys) and attachments of the advanced section are added; each click submits one run. An `engineProfile` then adapts the request to a particular WES server.
 
 This preview uses a provider that submits nothing and shows the request instead:
 
@@ -137,5 +137,5 @@ Some WES servers need more than the profile's binding gives. An engine profile (
 
 | Event Name             | React Event Name        | Detail Type                    | Description                                    |
 |------------------------|------------------------|--------------------------------|------------------------------------------------|
-| `ecc-run-submitted` | `onEccRunSubmitted` | `{ runId: string }`        | Fired when a workflow run is successfully submitted. |
-| `ecc-run-create-failed` | `onEccRunCreateFailed` | `Error` | Fired when run submission fails. | 
+| `ecc-run-submitted` | `onEccRunSubmitted` | `{ runId: string, request: RunRequest }` | Fired when a workflow run is successfully submitted, with the submitted request. |
+| `ecc-run-create-failed` | `onEccRunCreateFailed` | `{ error: string }` | Fired when run submission fails; in schema mode, values that the binding refuses come as `<JSON Pointer>: <message>` (`/` for the root). | 
