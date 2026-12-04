@@ -1,6 +1,7 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { expect } from "@open-wc/testing";
 import { fileValueErrors } from "../file-values.js";
+import { checkIoSchema, PROFILE_ID } from "../validator.js";
 
 const FILE = { type: "string", "x-ga4gh-file": { kind: "file" } };
 const BAD = "file:///etc/passwd";
@@ -272,5 +273,59 @@ describe("fileValueErrors", () => {
     ]);
     // Without a value there, nothing is refused
     expect(pointers(schema, {}, document)).to.deep.equal([]);
+  });
+
+  it("checks every schema a $dynamicRef may reach", () => {
+    const document = {
+      $defs: {
+        tree: {
+          $id: "https://example.org/tree.json",
+          $dynamicAnchor: "node",
+          type: "object",
+          properties: {
+            children: { type: "array", items: { $dynamicRef: "#node" } },
+          },
+        },
+        filetree: {
+          $id: "https://example.org/filetree.json",
+          $dynamicAnchor: "node",
+          $ref: "tree.json",
+          properties: { data: FILE },
+        },
+      },
+    };
+    const schema = {
+      properties: { t: { $ref: "https://example.org/filetree.json" } },
+    };
+    expect(
+      pointers(schema, { t: { children: [{ data: BAD }] } }, document)
+    ).to.deep.equal(["/t/children/0/data"]);
+  });
+
+  it("leaves values behind references to schemas known to the validator", async () => {
+    // The meta-schemas are registered by the schema check
+    await checkIoSchema({
+      $schema: PROFILE_ID,
+      type: "object",
+      properties: { inputs: { type: "object" } },
+    });
+    const schema = {
+      properties: {
+        s: { $ref: "https://json-schema.org/draft/2020-12/schema" },
+      },
+    };
+    expect(pointers(schema, { s: { type: "string" } })).to.deep.equal([]);
+    // A string next to a file branch is still checked
+    const union = {
+      properties: {
+        u: {
+          anyOf: [
+            { $ref: "https://json-schema.org/draft/2020-12/schema" },
+            FILE,
+          ],
+        },
+      },
+    };
+    expect(pointers(union, { u: BAD })).to.deep.equal(["/u"]);
   });
 });

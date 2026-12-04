@@ -468,6 +468,33 @@ describe("required inputs and union defaults", () => {
     expect(defaultOf(u, document)).to.equal(undefined);
   });
 
+  it("finds defaults of recursive unions with several recursive children fast", () => {
+    const document = doc(
+      { properties: { t: { $ref: "#/$defs/node" } } },
+      {
+        $defs: {
+          node: {
+            anyOf: [
+              {
+                type: "object",
+                properties: {
+                  l: { $ref: "#/$defs/node" },
+                  r: { $ref: "#/$defs/node" },
+                },
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      }
+    );
+    const start = Date.now();
+    expect(defaultOf(describeInputs(document)[0], document)).to.equal(
+      undefined
+    );
+    expect(Date.now() - start).to.be.below(1000);
+  });
+
   it("keeps the default of a property named __proto__", () => {
     const document = doc({
       properties: {

@@ -979,6 +979,27 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
         edgeBound("/same", "max"),
       ]).to.deep.equal([1, 4]);
       expect(edgeBound("/float", "min")).to.be.above(4.3);
+      const huge = await render(
+        ioSchema({
+          properties: {
+            big: {
+              type: "integer",
+              exclusiveMinimum: 1e16,
+              maximum: 2e16,
+              "x-ga4gh-ui-widget": "slider",
+            },
+            exact: {
+              type: "integer",
+              exclusiveMinimum: 123456789012345,
+              maximum: 123456789012400,
+              "x-ga4gh-ui-widget": "slider",
+            },
+          },
+        })
+      );
+      expect(Number(control(huge, "/exact").getAttribute("min"))).to.equal(
+        123456789012346
+      );
     });
   });
 

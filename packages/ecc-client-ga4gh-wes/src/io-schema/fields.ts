@@ -610,7 +610,7 @@ export function defaultOf(
 ): unknown {
   if ("default" in field.schema) return field.schema.default;
   if (field.control === "union" && document) {
-    // A first branch that leads back to the same union has no default
+    // A first branch that leads back to a union on the way has no default
     if (unions.has(field.ownSchema) || unions.size >= MAX_DEPTH)
       return undefined;
     return defaultOf(
@@ -623,7 +623,9 @@ export function defaultOf(
   if (field.control !== "group") return undefined;
   const value: Record<string, unknown> = {};
   for (const child of withoutSections(field.children)) {
-    const childDefault = defaultOf(child, document);
+    // The unions on the way go down too, so that a union met again below a
+    // group (e.g. a tree) stops there
+    const childDefault = defaultOf(child, document, unions);
     if (childDefault !== undefined) {
       // Own properties, so that a property named __proto__ is kept
       Object.defineProperty(value, child.name, {

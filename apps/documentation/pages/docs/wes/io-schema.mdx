@@ -14,7 +14,7 @@ Before [`ecc-client-ga4gh-wes-io-form`](./components/io-form) uses an IO schema,
 
 1. `$schema` must name the profile's meta-schema.
 2. The schema must pass the meta-schema, with formats asserted.
-3. Every `$ref` in `inputs`, `outputs` and the top-level `$defs` must resolve within the schema. Nothing is fetched over the network: a schema that refers to a remote schema is rejected. Embedded resources may not reuse the `$id` of a schema in use (such as the profile's meta-schema).
+3. Every `$ref` in `inputs`, `outputs`, the top-level `$defs` and annotation schemas (`contentSchema`, `x-ga4gh-tabular-schema`) must resolve within the schema or to the JSON Schema meta-schemas. Nothing is fetched over the network: a schema that refers to a remote schema is rejected. Embedded resources may not reuse the `$id` of a schema in use (such as the profile's meta-schema). Names with `#` work everywhere except inside an embedded `$id` resource, where hyperjump can't address them.
 
 Input values are then validated against the schema's `inputs` with the semantics of JSON Schema 2020-12. Failures are reported with the JSON Pointer of the value, the keyword that failed and a message.
 

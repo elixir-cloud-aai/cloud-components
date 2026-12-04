@@ -5,8 +5,10 @@
  * walk the values along the schema and check strings at the locations where
  * a file reference applies.
  *
- * The walk follows `$ref` (JSON Pointers, `$anchor`s and absolute URIs of
- * the document and its embedded `$id` resources), `allOf`, `anyOf`,
+ * The walk follows `$ref` (JSON Pointers, `$anchor`s, `$dynamicAnchor`s
+ * and absolute URIs of the document and its embedded `$id` resources;
+ * the meta-schemas have no file references), `$dynamicRef` (to every
+ * schema with its anchor name), `allOf`, `anyOf`,
  * `oneOf`, `if`/`then`/`else` (both branches), `dependentSchemas`,
  * `properties`, `patternProperties`, `additionalProperties`,
  * `unevaluatedProperties`, `prefixItems`, `items`, `unevaluatedItems` and
@@ -15,8 +17,10 @@
  * checked as a file reference if a branch without a file reference surely
  * takes it: one with only `type`, `const`, `enum`, `pattern`,
  * `minLength`, `maxLength`, `allOf` and `$ref` (and annotations). Values
- * nested too deeply, or schemas too large to walk, fail closed.
+ * nested too deeply, behind references that can't be followed, or in
+ * schemas too large to walk, fail closed.
  */
+import { hasSchema } from "@hyperjump/json-schema/draft-2020-12";
 import { checkFileValue, DEFAULT_ALLOWED_SCHEMES } from "./files.js";
 import { parsePointer, toPointer } from "./pointer.js";
 import type { Path } from "./values.js";
@@ -44,6 +48,13 @@ const ROOT = "https://ecc-io-schema.invalid/root.json";
 /** Keywords whose values are data, not schemas */
 const DATA_KEYWORDS = new Set(["const", "enum", "default", "examples"]);
 
+/**
+ * A schema the validator knows from elsewhere (the meta-schemas): no file
+ * references to walk, and, with a keyword `takesString` doesn't know, no
+ * branch that surely takes a string
+ */
+const EXTERNAL = Object.freeze({ "x-ecc-external": true });
+
 /** Keywords whose values map names to schemas */
 const MAP_KEYWORDS = new Set([
   "properties",
@@ -53,8 +64,15 @@ const MAP_KEYWORDS = new Set([
   "definitions",
 ]);
 
-/** Resolves a `$ref` held by a schema node of the document. */
-type Resolve = (ref: string, holder: object) => unknown;
+/**
+ * Resolves a `$ref` held by a schema node of the document; `EXTERNAL` for
+ * a schema that the validator knows from elsewhere (the meta-schemas),
+ * `undefined` if it can't.
+ */
+type Resolve = ((ref: string, holder: object) => unknown) & {
+  /** The schemas with a `$dynamicAnchor` of a name, in any resource */
+  dynamic: (name: string) => unknown[];
+};
 
 /** A URI resolved against a base, or `undefined` if it isn't one. */
 function resolveUri(reference: string, base: string): string | undefined {
@@ -72,6 +90,8 @@ function resolveUri(reference: string, base: string): string | undefined {
 function resolverOf(document: unknown): Resolve {
   const resources = new Map<string, unknown>();
   const anchors = new Map<string, unknown>();
+  // Schemas by `$dynamicAnchor` name, in every resource
+  const dynamic = new Map<string, unknown[]>();
   const bases = new WeakMap<object, string>();
   const rootId =
     isObject(document) && typeof document.$id === "string"
@@ -101,6 +121,11 @@ function resolverOf(document: unknown): Resolve {
           inner = resolveUri(record.$id, base)?.split("#")[0] ?? base;
           if (!resources.has(inner)) resources.set(inner, node);
         }
+        if (typeof record.$dynamicAnchor === "string") {
+          const list = dynamic.get(record.$dynamicAnchor) ?? [];
+          list.push(node);
+          dynamic.set(record.$dynamicAnchor, list);
+        }
         // A `$dynamicAnchor` is also a plain anchor
         for (const keyword of ["$anchor", "$dynamicAnchor"]) {
           const anchor = record[keyword];
@@ -118,13 +143,16 @@ function resolverOf(document: unknown): Resolve {
       }
     }
   }
-  return (ref, holder) => {
+  const resolve = (ref: string, holder: object): unknown => {
     const uri = resolveUri(ref, bases.get(holder) ?? root);
     if (uri === undefined) return undefined;
     const hash = uri.indexOf("#");
     const resource = hash === -1 ? uri : uri.slice(0, hash);
     const fragment = hash === -1 ? "" : uri.slice(hash + 1);
-    if (!resources.has(resource)) return undefined;
+    if (!resources.has(resource)) {
+      // The meta-schemas and the profile: they have no file references
+      return hasSchema(resource) ? EXTERNAL : undefined;
+    }
     if (fragment === "") return resources.get(resource);
     let pointer: string;
     try {
@@ -140,6 +168,9 @@ function resolverOf(document: unknown): Resolve {
     }
     return value;
   };
+  return Object.assign(resolve, {
+    dynamic: (name: string) => dynamic.get(name) ?? [],
+  });
 }
 
 /** A regular expression of a schema, or `undefined` if it doesn't compile. */
@@ -282,8 +313,17 @@ export function fileValueErrors(
     const here = (child: unknown) => walk(child, value, path, seen);
 
     // Schemas that apply at the same location
-    // `$dynamicRef` is followed like a `$ref` (to the static target); a
-    // reference that can't be followed refuses the value (fail closed)
+    // `$dynamicRef` is also followed like a `$ref` (to the static target);
+    // a reference that can't be followed refuses the value (fail closed)
+    // A `$dynamicRef` may reach any schema with its anchor name, in the
+    // dynamic scope: all of them are walked
+    if (typeof node.$dynamicRef === "string") {
+      const hash = node.$dynamicRef.indexOf("#");
+      const name = hash === -1 ? "" : node.$dynamicRef.slice(hash + 1);
+      if (name !== "" && !name.startsWith("/")) {
+        resolve.dynamic(name).forEach(here);
+      }
+    }
     for (const keyword of ["$ref", "$dynamicRef"]) {
       const ref = node[keyword];
       if (typeof ref === "string") {

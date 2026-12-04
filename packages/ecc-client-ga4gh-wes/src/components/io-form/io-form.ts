@@ -95,24 +95,32 @@ function sliderRange(field: Field): { min: number; max: number; step: string } {
   let min = Number.isFinite(low) ? low : 0;
   let max = Number.isFinite(high) ? high : 100;
   const nudge = unit ?? (max - min) / 1000;
-  // Rounded, so that steps like 0.1 don't drift (4.4, not 4.4000000000000004)
-  const at = (k: number) => Number((k * (unit as number)).toPrecision(12));
+  // Rounded to the decimals of the step, so that steps like 0.1 don't
+  // drift (4.4, not 4.4000000000000004)
+  const decimals = (() => {
+    if (unit === undefined) return 0;
+    const [digits, exponent] = String(unit).split("e");
+    const fraction = digits.split(".")[1]?.length ?? 0;
+    return Math.min(20, Math.max(0, fraction - Number(exponent ?? 0)));
+  })();
+  const at = (k: number) => Number((k * (unit as number)).toFixed(decimals));
+  // The next step beyond a bound, in a direction (+1 or -1); the bound
+  // itself where numbers are too coarse to step past it
+  const beyond = (bound: number, direction: number): number => {
+    const u = unit as number;
+    const k = direction > 0 ? Math.floor(bound / u) : Math.ceil(bound / u);
+    for (const next of [k + direction, k + 2 * direction]) {
+      const value = at(next);
+      if (direction > 0 ? value > bound : value < bound) return value;
+    }
+    return bound;
+  };
   // An exclusive bound wins over an equal inclusive one
   if (lowEx !== undefined && lowEx === low) {
-    if (unit === undefined) min = low + nudge;
-    else {
-      let k = Math.floor(low / unit) + 1;
-      while (at(k) <= low) k += 1;
-      min = at(k);
-    }
+    min = unit === undefined ? low + nudge : beyond(low, 1);
   }
   if (highEx !== undefined && highEx === high) {
-    if (unit === undefined) max = high - nudge;
-    else {
-      let k = Math.ceil(high / unit) - 1;
-      while (at(k) >= high) k -= 1;
-      max = at(k);
-    }
+    max = unit === undefined ? high - nudge : beyond(high, -1);
   }
   const step = unit === undefined ? "any" : String(unit);
   return { min, max, step };
