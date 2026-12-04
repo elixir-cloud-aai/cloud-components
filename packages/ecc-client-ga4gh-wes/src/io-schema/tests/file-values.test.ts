@@ -225,4 +225,52 @@ describe("fileValueErrors", () => {
       )
     ).to.deep.equal(["/absolute", "/embedded", "/relative/x", "/anchor"]);
   });
+
+  it("finds anchors under names like keywords, dynamic anchors and refs", () => {
+    const check = (inputs: Record<string, unknown>, extra = {}) => {
+      const document = { properties: { inputs }, ...extra };
+      return pointers(inputs, { x: BAD }, document);
+    };
+    expect(
+      check({
+        properties: {
+          default: { $anchor: "f", ...FILE },
+          x: { $ref: "#f" },
+        },
+      })
+    ).to.deep.equal(["/x"]);
+    expect(
+      check(
+        { properties: { x: { $ref: "#f" } } },
+        { $defs: { enum: { $anchor: "f", ...FILE } } }
+      )
+    ).to.deep.equal(["/x"]);
+    expect(
+      check(
+        { properties: { x: { $ref: "#f" } } },
+        { $defs: { f: { $dynamicAnchor: "f", ...FILE } } }
+      )
+    ).to.deep.equal(["/x"]);
+    expect(
+      check(
+        { properties: { x: { $dynamicRef: "#f" } } },
+        { $defs: { f: { $dynamicAnchor: "f", ...FILE } } }
+      )
+    ).to.deep.equal(["/x"]);
+  });
+
+  it("refuses values whose references it can't follow", () => {
+    let deep: Record<string, unknown> = { $anchor: "f", ...FILE };
+    for (let i = 0; i < 80; i += 1) deep = { allOf: [deep] };
+    const document = { $defs: { deep } };
+    const schema = {
+      properties: { x: { $ref: "#f" }, y: { $ref: "#nowhere" } },
+    };
+    expect(pointers(schema, { x: BAD, y: 1 }, document)).to.deep.equal([
+      "/x",
+      "/y",
+    ]);
+    // Without a value there, nothing is refused
+    expect(pointers(schema, {}, document)).to.deep.equal([]);
+  });
 });

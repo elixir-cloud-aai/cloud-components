@@ -44,6 +44,15 @@ const ROOT = "https://ecc-io-schema.invalid/root.json";
 /** Keywords whose values are data, not schemas */
 const DATA_KEYWORDS = new Set(["const", "enum", "default", "examples"]);
 
+/** Keywords whose values map names to schemas */
+const MAP_KEYWORDS = new Set([
+  "properties",
+  "patternProperties",
+  "dependentSchemas",
+  "$defs",
+  "definitions",
+]);
+
 /** Resolves a `$ref` held by a schema node of the document. */
 type Resolve = (ref: string, holder: object) => unknown;
 
@@ -68,29 +77,47 @@ function resolverOf(document: unknown): Resolve {
     isObject(document) && typeof document.$id === "string"
       ? resolveUri(document.$id, ROOT)?.split("#")[0]
       : undefined;
-  const index = (node: unknown, base: string, depth: number): void => {
-    if (depth > MAX_DEPTH || typeof node !== "object" || node === null) return;
-    if (Array.isArray(node)) {
-      node.forEach((item) => index(item, base, depth + 1));
-      return;
-    }
-    let inner = base;
-    const record = node as Record<string, unknown>;
-    if (typeof record.$id === "string") {
-      inner = resolveUri(record.$id, base)?.split("#")[0] ?? base;
-      if (!resources.has(inner)) resources.set(inner, node);
-    }
-    if (typeof record.$anchor === "string") {
-      anchors.set(`${inner}#${record.$anchor}`, node);
-    }
-    bases.set(node, inner);
-    for (const [key, value] of Object.entries(record)) {
-      if (!DATA_KEYWORDS.has(key)) index(value, inner, depth + 1);
-    }
-  };
+  // Iterative, so that no depth limit leaves a target out. Names in maps
+  // (`properties`, `$defs`, ...) may be anything, also "default" or
+  // "enum"; only keyword positions hold data that isn't a schema
   const root = rootId ?? ROOT;
   resources.set(root, document);
-  index(document, root, 0);
+  const stack: [unknown, string, boolean][] = [[document, root, false]];
+  const seen = new Set<object>();
+  while (stack.length > 0) {
+    const [node, base, names] = stack.pop() as [unknown, string, boolean];
+    if (typeof node === "object" && node !== null && !seen.has(node)) {
+      seen.add(node);
+      if (Array.isArray(node)) {
+        for (const item of node) stack.push([item, base, false]);
+      } else if (names) {
+        for (const value of Object.values(node)) {
+          stack.push([value, base, false]);
+        }
+      } else {
+        const record = node as Record<string, unknown>;
+        let inner = base;
+        if (typeof record.$id === "string") {
+          inner = resolveUri(record.$id, base)?.split("#")[0] ?? base;
+          if (!resources.has(inner)) resources.set(inner, node);
+        }
+        // A `$dynamicAnchor` is also a plain anchor
+        for (const keyword of ["$anchor", "$dynamicAnchor"]) {
+          const anchor = record[keyword];
+          const key = `${inner}#${String(anchor)}`;
+          if (typeof anchor === "string" && !anchors.has(key)) {
+            anchors.set(key, node);
+          }
+        }
+        bases.set(node, inner);
+        for (const [key, value] of Object.entries(record)) {
+          if (!DATA_KEYWORDS.has(key)) {
+            stack.push([value, inner, MAP_KEYWORDS.has(key)]);
+          }
+        }
+      }
+    }
+  }
   return (ref, holder) => {
     const uri = resolveUri(ref, bases.get(holder) ?? root);
     if (uri === undefined) return undefined;
@@ -255,7 +282,20 @@ export function fileValueErrors(
     const here = (child: unknown) => walk(child, value, path, seen);
 
     // Schemas that apply at the same location
-    if (typeof node.$ref === "string") here(resolve(node.$ref, node));
+    // `$dynamicRef` is followed like a `$ref` (to the static target); a
+    // reference that can't be followed refuses the value (fail closed)
+    for (const keyword of ["$ref", "$dynamicRef"]) {
+      const ref = node[keyword];
+      if (typeof ref === "string") {
+        const target = resolve(ref, node);
+        if (target === undefined) {
+          refuse(
+            path,
+            "The schema of this value can't be followed to check its file references."
+          );
+        } else here(target);
+      }
+    }
     for (const keyword of ["allOf", "then", "else"]) {
       const applied = node[keyword];
       if (Array.isArray(applied)) applied.forEach(here);
