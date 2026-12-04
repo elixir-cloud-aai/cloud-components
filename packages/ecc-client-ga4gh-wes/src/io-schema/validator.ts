@@ -274,6 +274,49 @@ function otherLocations(document: Record<string, unknown>): string[] {
   return locations;
 }
 
+/**
+ * The subschemas whose validity decides which schemas apply to a value (the
+ * branches of `anyOf` and `oneOf`, `if` and `contains`), outside embedded
+ * `$id` resources, as JSON Pointers into the document.
+ */
+export function decidingLocations(document: Record<string, unknown>): string[] {
+  const locations: string[] = [];
+  const walk = (schema: unknown, path: (string | number)[]): void => {
+    if (!isObject(schema)) return;
+    if (path.length > 0 && typeof schema.$id === "string") return;
+    for (const keyword of ["anyOf", "oneOf"]) {
+      const branches = schema[keyword];
+      if (Array.isArray(branches)) {
+        branches.forEach((_, i) =>
+          locations.push(toPointer([...path, keyword, i]))
+        );
+      }
+    }
+    for (const keyword of ["if", "contains"]) {
+      if (keyword in schema) locations.push(toPointer([...path, keyword]));
+    }
+    for (const keyword of SCHEMA_KEYWORDS) {
+      if (keyword in schema) walk(schema[keyword], [...path, keyword]);
+    }
+    for (const keyword of SCHEMA_ARRAY_KEYWORDS) {
+      const value = schema[keyword];
+      if (Array.isArray(value)) {
+        value.forEach((item, i) => walk(item, [...path, keyword, i]));
+      }
+    }
+    for (const keyword of SCHEMA_MAP_KEYWORDS) {
+      const value = schema[keyword];
+      if (isObject(value)) {
+        for (const [key, item] of Object.entries(value)) {
+          walk(item, [...path, keyword, key]);
+        }
+      }
+    }
+  };
+  walk(document, []);
+  return locations;
+}
+
 /** A JSON Pointer as a URI fragment. */
 const fragment = (pointer: string) =>
   `#${pointer
@@ -310,6 +353,7 @@ async function checkDocument(
     throw new Error(`The $id ${taken} is the $id of a schema in use.`);
   }
   let compiled: Awaited<ReturnType<typeof validate>>;
+  const deciding = new Map<string, Awaited<ReturnType<typeof validate>>>();
   let registered = false;
   try {
     registerSchema(copy as SchemaObject, base);
@@ -318,6 +362,10 @@ async function checkDocument(
     for (const location of otherLocations(document)) {
       // eslint-disable-next-line no-await-in-loop
       await validate(`${base}${fragment(location)}`);
+    }
+    for (const location of decidingLocations(document)) {
+      // eslint-disable-next-line no-await-in-loop
+      deciding.set(location, await validate(`${base}${fragment(location)}`));
     }
   } finally {
     if (registered) {
@@ -343,7 +391,14 @@ async function checkDocument(
           errors: toErrors(result.errors, values, valuesLocation),
         };
   };
-  return { valid: true, errors: [], validateInputs };
+  const validateAt: SubschemaValidator = (pointer, value) => {
+    const validator = deciding.get(pointer);
+    if (!validator) {
+      throw new Error(`No validator for the subschema at ${pointer}.`);
+    }
+    return validator(value as never, "FLAG").valid;
+  };
+  return { valid: true, errors: [], validateInputs, validateAt };
 }
 
 /** Checks run one after the other: hyperjump's registry is global */

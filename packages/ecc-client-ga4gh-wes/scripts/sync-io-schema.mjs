@@ -7,8 +7,8 @@
  * - `src/io-schema/profile.ts`: the meta-schema and its vocabularies, with
  *   the commit and the version of the profile;
  * - `src/io-schema/tests/fixtures/*.ts`: the conformance suite, the test
- *   vectors of file reference values and the example schemas, for the tests
- *   and the demos.
+ *   vectors (file reference values, engine bindings, workflow URLs and TRS
+ *   files) and the example schemas, for the tests and the demos.
  *
  * Usage, from the package directory:
  *
@@ -121,6 +121,88 @@ export interface FileValueCase {
 
 export const FILE_VALUE_CASES: FileValueCase[] = ${json(
     readJson("tests", "vectors", "file-values", "cases.json")
+  )};
+`
+);
+
+/**
+ * The cases of `tests/vectors/<kind>/<descriptor type>/<case>/`, each with
+ * its JSON files by name (without `.json`), sorted by type and name.
+ */
+const caseDirectories = (kind) => {
+  const directories = (...parts) =>
+    readdirSync(path.join(checkout, "tests", "vectors", kind, ...parts), {
+      withFileTypes: true,
+    })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+  return directories().flatMap((descriptorType) =>
+    directories(descriptorType).map((name) => {
+      const files = {};
+      const at = ["tests", "vectors", kind, descriptorType, name];
+      for (const file of readdirSync(path.join(checkout, ...at))
+        .filter((entry) => entry.endsWith(".json"))
+        .sort()) {
+        files[file.replace(/\.json$/, "")] = readJson(...at, file);
+      }
+      return { descriptorType, name, ...files };
+    })
+  );
+};
+
+write(
+  "src/io-schema/tests/fixtures/wes-params.ts",
+  `${header(
+    "Test vectors of the engine bindings (`tests/vectors/wes-params/`)."
+  )}
+export interface WesParamsCase {
+  descriptorType: string;
+  name: string;
+  schema: Record<string, unknown>;
+  values: unknown;
+  /** The expected \`workflow_params\`, or else \`error\` */
+  workflow_params?: Record<string, unknown>;
+  error?: { pointer: string };
+  options?: { allowedSchemes?: string[]; allowAbsolutePaths?: boolean };
+}
+
+export const WES_PARAMS_CASES: WesParamsCase[] = ${json(
+    caseDirectories("wes-params")
+  )};
+`
+);
+
+write(
+  "src/io-schema/tests/fixtures/trs.ts",
+  `${header(
+    "Test vectors of workflow URLs and TRS files (`tests/vectors/workflow-urls/`, `tests/vectors/trs-files/`)."
+  )}
+export interface WorkflowUrlCase {
+  name: string;
+  trsUrl: string;
+  toolId: string;
+  versionId: string;
+  descriptorType: string;
+  primaryDescriptorPath?: string;
+  workflowUrl?: string;
+  error?: boolean;
+  imports?: { reference: string; url: string }[];
+}
+
+export interface TrsFilesCase {
+  name: string;
+  files: unknown;
+  schemaFile: { path: string; file_type: string } | null;
+  primaryDescriptorPath?: string | null;
+}
+
+export const WORKFLOW_URL_CASES: WorkflowUrlCase[] = ${json(
+    readJson("tests", "vectors", "workflow-urls", "cases.json")
+  )};
+
+export const TRS_FILES_CASES: TrsFilesCase[] = ${json(
+    readJson("tests", "vectors", "trs-files", "cases.json")
   )};
 `
 );
