@@ -347,6 +347,20 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
     ).to.equal(2);
   });
 
+  it("edits a list with too many items as JSON", async () => {
+    const rows = Array.from({ length: 1001 }, (_, i) => `r${i}`);
+    const el = await render(
+      ioSchema({
+        properties: { rows: { type: "array", items: { type: "string" } } },
+      }),
+      { rows }
+    );
+    expect(root(el).querySelector('[data-list="/rows"]')).to.equal(null);
+    expect(control(el, "/rows").tagName.toLowerCase()).to.equal(
+      "ecc-utils-design-textarea"
+    );
+  });
+
   it("sets an input named __proto__", async () => {
     const schema = ioSchema({
       properties: JSON.parse('{"__proto__": {"type": "string"}}'),

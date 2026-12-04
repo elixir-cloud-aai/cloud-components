@@ -17,6 +17,7 @@ import {
   emptyValue,
   Field,
   jsonType,
+  MAX_FIELDS,
   resolve,
   typeOf,
   withoutSections,
@@ -292,7 +293,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
   private defaults(): Record<string, unknown> {
     let values: unknown = {};
     for (const field of withoutSections(this.fields)) {
-      const value = defaultOf(field);
+      const value = defaultOf(field, this.document);
       if (value !== undefined) values = setAt(values, field.path, value);
     }
     // Defaults of file references that the checks refuse aren't prefilled
@@ -863,7 +864,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       case "json":
         return this.renderJson(field, id, value, raw, invalid);
       case "list":
-        return this.renderList(field, messages);
+        // Too many items for fields: the list is edited as JSON
+        return Array.isArray(value) && value.length > MAX_FIELDS
+          ? this.renderJson(field, id, value, raw, invalid)
+          : this.renderList(field, messages);
       case "union":
         return this.renderUnion(field, id, messages);
       case "textarea":

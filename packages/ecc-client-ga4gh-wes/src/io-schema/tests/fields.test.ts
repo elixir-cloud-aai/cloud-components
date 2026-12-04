@@ -6,6 +6,7 @@ import {
   controlOf,
   defaultOf,
   describeInputs,
+  MAX_FIELDS,
   resolve,
   typeOf,
   withoutSections,
@@ -74,6 +75,41 @@ describe("resolve", () => {
     expect(
       resolve(document, { $ref: "#/$defs/a", title: "own" })
     ).to.deep.equal({ type: "integer", title: "own", minimum: 1 });
+  });
+
+  it("combines keywords that both the reference and the schema have", () => {
+    const document = {
+      $defs: {
+        o: {
+          type: "object",
+          required: ["a"],
+          properties: { a: { type: "integer" } },
+          allOf: [{ title: "x" }],
+        },
+        n: { type: "integer", minimum: 0, maximum: 5, enum: [1, 2, 3] },
+      },
+    };
+    expect(
+      resolve(document, {
+        $ref: "#/$defs/o",
+        required: ["b"],
+        properties: { b: { type: "string" } },
+        allOf: [{ title: "y" }],
+      })
+    ).to.deep.equal({
+      type: "object",
+      required: ["a", "b"],
+      properties: { a: { type: "integer" }, b: { type: "string" } },
+      allOf: [{ title: "x" }, { title: "y" }],
+    });
+    expect(
+      resolve(document, {
+        $ref: "#/$defs/n",
+        minimum: 2,
+        maximum: 9,
+        enum: [2, 3, 4],
+      })
+    ).to.deep.equal({ type: "integer", minimum: 2, maximum: 5, enum: [2, 3] });
   });
 
   it("stops at cycles and missing targets", () => {
@@ -300,6 +336,18 @@ describe("describeInputs (limits)", () => {
     expect([...allFields(fields)].length).to.be.at.most(1060);
   });
 
+  it("edits inputs with too many properties as JSON", () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: MAX_FIELDS + 1 }, (_, i) => [
+        `p${i}`,
+        { type: "string" },
+      ])
+    );
+    const fields = describeInputs(doc({ properties }));
+    expect(fields.length).to.equal(1);
+    expect(fields[0]).to.include({ control: "json", pointer: "" });
+  });
+
   it("doesn't follow references inside embedded resources", () => {
     const fields = describeInputs({
       type: "object",
@@ -372,5 +420,42 @@ describe("describeInputs (allOf sections)", () => {
       doc({ allOf: [{ $ref: "#/$defs/l0" }] }, { $defs })
     );
     expect([...allFields(fields)].length).to.be.at.most(1100);
+  });
+});
+
+describe("required inputs and union defaults", () => {
+  it("takes required names from allOf branches without properties", () => {
+    const fields = describeInputs(
+      doc(
+        {
+          properties: { a: { type: "string" }, b: { type: "string" } },
+          allOf: [{ required: ["a"] }, { $ref: "#/$defs/r" }],
+        },
+        { $defs: { r: { required: ["b"] } } }
+      )
+    );
+    expect(fields.map((field) => [field.name, field.required])).to.deep.equal([
+      ["a", true],
+      ["b", true],
+    ]);
+  });
+
+  it("gives a union without a default the default of its first branch", () => {
+    const document = doc(
+      {
+        properties: {
+          u: { anyOf: [{ $ref: "#/$defs/n" }, { type: "string" }] },
+          own: {
+            anyOf: [{ type: "integer", default: 3 }, { type: "string" }],
+            default: "x",
+          },
+        },
+      },
+      { $defs: { n: { type: "integer", default: 7 } } }
+    );
+    const [u, own] = describeInputs(document);
+    expect(defaultOf(u, document)).to.equal(7);
+    expect(defaultOf(u)).to.equal(undefined);
+    expect(defaultOf(own, document)).to.equal("x");
   });
 });
