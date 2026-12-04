@@ -7,8 +7,9 @@
  * - `src/io-schema/profile.ts`: the meta-schema and its vocabularies, with
  *   the commit and the version of the profile;
  * - `src/io-schema/tests/fixtures/*.ts`: the conformance suite, the test
- *   vectors (file reference values, engine bindings, workflow URLs and TRS
- *   files) and the example schemas, for the tests and the demos.
+ *   vectors (file reference values, engine bindings, workflow URLs, TRS
+ *   files and outputs of runs) and the example schemas, for the tests and
+ *   the demos.
  *
  * Usage, from the package directory:
  *
@@ -169,6 +170,59 @@ export interface WesParamsCase {
 
 export const WES_PARAMS_CASES: WesParamsCase[] = ${json(
     caseDirectories("wes-params")
+  )};
+`
+);
+
+/**
+ * The cases of `tests/vectors/<kind>/<case>/`, each with its JSON files by
+ * name (without `.json`), sorted by name.
+ */
+const flatCaseDirectories = (kind) =>
+  readdirSync(path.join(checkout, "tests", "vectors", kind), {
+    withFileTypes: true,
+  })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => entry.name)
+    .sort()
+    .map((name) => {
+      const files = {};
+      const at = ["tests", "vectors", kind, name];
+      for (const file of readdirSync(path.join(checkout, ...at))
+        .filter((entry) => entry.endsWith(".json"))
+        .sort()) {
+        files[file.replace(/\.json$/, "")] = readJson(...at, file);
+      }
+      return { name, ...files };
+    });
+
+write(
+  "src/io-schema/tests/fixtures/wes-outputs.ts",
+  `${header(
+    "Test vectors of the output normaliser (`tests/vectors/wes-outputs/`)."
+  )}
+export interface WesOutputsCase {
+  name: string;
+  schema: Record<string, unknown>;
+  run_log: Record<string, unknown>;
+  options?: { outputDir?: string; localDir?: string; files?: unknown[] };
+  /** The expected result, or else \`error\` */
+  expected?: {
+    description: string;
+    conformance: string;
+    outputs: Record<string, unknown>;
+    removed?: string[];
+    ambiguous?: Record<string, string[]>;
+    unconverted?: string[];
+    undeclared?: string[];
+    unmatchedFiles?: string[];
+    skippedFiles?: unknown[];
+  };
+  error?: Record<string, unknown>;
+}
+
+export const WES_OUTPUTS_CASES: WesOutputsCase[] = ${json(
+    flatCaseDirectories("wes-outputs")
   )};
 `
 );

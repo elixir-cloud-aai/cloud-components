@@ -61,6 +61,19 @@ export type InputsValidator = (values: unknown) => {
  */
 export type SubschemaValidator = (pointer: string, value: unknown) => boolean;
 
+/**
+ * Validates output values against `outputs` of a checked IO schema: the
+ * normalised outputs object against `outputs`, or, with `output`, one
+ * value against the schema of that output (for runs that didn't complete).
+ * Errors point into the outputs object. File references are not checked
+ * here (`x-ga4gh-file` is an annotation for JSON Schema). A schema without
+ * `outputs`, or an output it doesn't declare, accepts everything.
+ */
+export type OutputsValidator = (
+  value: unknown,
+  output?: string
+) => { valid: boolean; errors: ValidationError[] };
+
 /** The result of checking an IO schema. */
 export type IoSchemaCheck =
   | {
@@ -73,6 +86,12 @@ export type IoSchemaCheck =
        * be used to build run requests
        */
       validateAt?: SubschemaValidator;
+      /**
+       * Validates output values, for the output normaliser
+       * (`normaliseOutputs`); a validator without it can't be used to
+       * normalise outputs
+       */
+      validateOutputs?: OutputsValidator;
     }
   | { valid: false; errors: ValidationError[] };
 
@@ -277,11 +296,12 @@ const unusable = (error: unknown): IoSchemaCheck => ({
   ],
 });
 
-/** Locations to compile besides `inputs`, so that all their refs resolve */
+/**
+ * Locations to compile besides `inputs` and `outputs`, so that all their
+ * refs resolve
+ */
 function otherLocations(document: Record<string, unknown>): string[] {
   const locations: string[] = [];
-  const properties = isObject(document.properties) ? document.properties : {};
-  if ("outputs" in properties) locations.push("/properties/outputs");
   for (const keyword of ["$defs", "definitions"]) {
     const value = document[keyword];
     if (isObject(value)) {
@@ -291,6 +311,13 @@ function otherLocations(document: Record<string, unknown>): string[] {
     }
   }
   return locations;
+}
+
+/** The names of the outputs of a document (`outputs.properties`). */
+function outputNames(document: Record<string, unknown>): string[] {
+  const properties = isObject(document.properties) ? document.properties : {};
+  const outputs = isObject(properties.outputs) ? properties.outputs : {};
+  return isObject(outputs.properties) ? Object.keys(outputs.properties) : [];
 }
 
 /**
@@ -372,6 +399,11 @@ async function checkDocument(
     throw new Error(`The $id ${taken} is the $id of a schema in use.`);
   }
   let compiled: Awaited<ReturnType<typeof validate>>;
+  let compiledOutputs: Awaited<ReturnType<typeof validate>> | undefined;
+  const outputValidators = new Map<
+    string,
+    Awaited<ReturnType<typeof validate>>
+  >();
   const deciding = new Map<string, Awaited<ReturnType<typeof validate>>>();
   let registered = false;
   try {
@@ -381,6 +413,15 @@ async function checkDocument(
     for (const location of otherLocations(document)) {
       // eslint-disable-next-line no-await-in-loop
       await validate(`${base}${fragment(location)}`);
+    }
+    for (const name of outputNames(document)) {
+      const location = toPointer(["properties", "outputs", "properties", name]);
+      // eslint-disable-next-line no-await-in-loop
+      const validator = await validate(`${base}${fragment(location)}`);
+      outputValidators.set(name, validator);
+    }
+    if (isObject(document.properties) && "outputs" in document.properties) {
+      compiledOutputs = await validate(`${base}#/properties/outputs`);
     }
     for (const location of decidingLocations(document)) {
       // eslint-disable-next-line no-await-in-loop
@@ -417,7 +458,28 @@ async function checkDocument(
     }
     return validator(value as never, "FLAG").valid;
   };
-  return { valid: true, errors: [], validateInputs, validateAt };
+  const validateOutputs: OutputsValidator = (value, name) => {
+    const validator =
+      name === undefined ? compiledOutputs : outputValidators.get(name);
+    if (!validator) return { valid: true, errors: [] };
+    const result = validator(value as never, "BASIC");
+    if (result.valid) return { valid: true, errors: [] };
+    const prefix = name === undefined ? "" : toPointer([name]);
+    return {
+      valid: false,
+      errors: toErrors(result.errors, value, valuesLocation).map((error) => ({
+        ...error,
+        pointer: prefix + error.pointer,
+      })),
+    };
+  };
+  return {
+    valid: true,
+    errors: [],
+    validateInputs,
+    validateAt,
+    validateOutputs,
+  };
 }
 
 /** Checks run one after the other: hyperjump's registry is global */
