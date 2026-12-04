@@ -22,7 +22,11 @@ let format: DescriptionFormat = "plain";
 /** How the components show Markdown descriptions. */
 export const getDescriptionFormat = (): DescriptionFormat => format;
 
-/** Sets how the components show Markdown descriptions. */
+/**
+ * Sets how the components show Markdown descriptions. Call it before the
+ * components render: components on the page keep the old format until
+ * they render again.
+ */
 export function setDescriptionFormat(value: DescriptionFormat): void {
   format = value;
 }
