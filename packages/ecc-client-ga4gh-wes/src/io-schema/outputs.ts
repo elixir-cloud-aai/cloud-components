@@ -20,17 +20,11 @@ import {
   toPointer,
   valueAt,
 } from "./pointer.js";
+import { FINAL_STATES } from "./states.js";
 import { checkIoSchema } from "./validator.js";
 import type { OutputsValidator, ValidationError } from "./validator.js";
 
-/** Final states of a WES 1.1 run; outputs are normalised only for these. */
-export const FINAL_STATES: readonly string[] = [
-  "CANCELED",
-  "COMPLETE",
-  "EXECUTOR_ERROR",
-  "PREEMPTED",
-  "SYSTEM_ERROR",
-];
+export { FINAL_STATES };
 
 /** Conformance of the outputs of a run (see `NormalisedOutputs`). */
 export type Conformance = "conformant" | "non-conformant" | "partial";

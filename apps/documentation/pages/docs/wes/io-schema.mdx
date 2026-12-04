@@ -75,6 +75,29 @@ const request = await buildRunRequest(schema, values, {
 
 The translation passes the profile's test vectors (`tests/vectors/wes-params`, `workflow-urls` and `trs-files`). It needs a validator that can check subschemas (`validateAt` of the check result), and refuses schemas that it can't follow: references that don't resolve within the document, references and branches inside embedded `$id` resources, and `$dynamicRef`. GALAXY workflows have no binding in profile 0.3.0.
 
+## Run outputs
+
+`normaliseOutputs()` from `@elixir-cloud/wes/utils` builds the [normalised outputs object](https://ga4gh-io-schema.readthedocs.io/en/latest/specification/outputs/#the-normalised-outputs-object) of a WES run from what the server reports, keyed by the outputs of an IO schema, which [`ecc-client-ga4gh-wes-run`](./components/run#outputs-with-an-io-schema) shows:
+
+```typescript
+import { normaliseOutputs } from '@elixir-cloud/wes/utils';
+
+const result = await normaliseOutputs(schema, runLog, {
+  outputDir: 's3://bucket/runs/7', // where the server keeps the run's files
+  localDir: '/data/runs/7/out', // the same directory as the engine sees it
+});
+// result.conformance: 'conformant' | 'non-conformant' | 'partial'
+// result.outputs: { report: 's3://bucket/runs/7/report/report.html', ... }
+```
+
+- Outputs are found **by name** (the property name, or `name` of `x-ga4gh-parameter`, qualified with the entry point for WDL), else **by `x-ga4gh-output-glob`** among the files that the server lists: Sapporo's list of files, WESkit's `filesystem`, or `files` of the options. CWL `File` and `Directory` objects give their `location`; paths under `localDir`, and relative paths, become URIs under `outputDir` (each segment percent-encoded); other paths are reported as `unconverted`.
+- Listed entries are checked before globs are matched: absolute paths, `.`, `..` and empty segments, backslashes, control characters, a colon in the first segment, URIs outside `outputDir`, with a query or fragment, or with an encoded `/` are skipped and reported (`skippedFiles`, without user information, query and fragment, which may carry credentials). WESkit's presigned URLs (`S3`) are dropped.
+- The object is validated against `outputs` for a run that completed (`non-conformant` outputs are kept as they are, with `errors`); for a run that ended otherwise, output by output, and invalid outputs are left out (`removed`). File references must be absolute URIs with one of their `schemes`.
+- Outputs that the schema doesn't declare (`undeclared`), files that no output found (`unmatchedFiles`) and globs of one file with several matches (`ambiguous`) are reported, never dropped silently.
+- A run that hasn't ended, a run log of an unsupported shape and inconsistent options raise a `NormalisationError` (with `schemaErrors` for a schema that doesn't conform to the profile).
+
+The normaliser never fetches anything, and it doesn't check output URIs against the deployment's allow-list: [`ecc-client-ga4gh-wes-run-output`](./components/run-output) does that before it shows or fetches a file. It passes the profile's test vectors (`tests/vectors/wes-outputs`) and needs a validator that validates outputs (`validateOutputs` of the check result). Unlike the reference implementation, it checks the `schemes` of file references only in the shapes that values are converted by (files, lists, records, files keyed by name, a single branch besides `null`, `allOf`), not inside other unions.
+
 ## Descriptions
 
 Titles, descriptions and `enum` values of IO schemas are always shown as text, never as markup.
