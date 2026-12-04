@@ -370,6 +370,124 @@ const fragment = (pointer: string) =>
     .map((segment) => encodeURIComponent(segment))
     .join("/")}`;
 
+/**
+ * Whether hyperjump would misread a JSON Pointer fragment: it decodes
+ * fragments with `decodeURI`, which keeps the escapes of reserved
+ * characters (e.g. `%23` for `#`), so a pointer to a name with such a
+ * character finds nothing.
+ */
+function misread(fragmentWithHash: string): boolean {
+  const pointer = fragmentPointer(fragmentWithHash);
+  if (pointer === null) return false;
+  try {
+    return decodeURI(fragmentWithHash.slice(1)) !== pointer;
+  } catch {
+    return false;
+  }
+}
+
+/** Calls `visit` for every schema object in a document, with its path. */
+function walkSchemas(
+  schema: unknown,
+  visit: (node: Record<string, unknown>, at: (string | number)[]) => void,
+  path: (string | number)[] = []
+): void {
+  if (!isObject(schema)) return;
+  visit(schema, path);
+  for (const keyword of SCHEMA_KEYWORDS) {
+    if (keyword in schema)
+      walkSchemas(schema[keyword], visit, [...path, keyword]);
+  }
+  for (const keyword of SCHEMA_ARRAY_KEYWORDS) {
+    const value = schema[keyword];
+    if (Array.isArray(value)) {
+      value.forEach((item, i) =>
+        walkSchemas(item, visit, [...path, keyword, i])
+      );
+    }
+  }
+  for (const keyword of SCHEMA_MAP_KEYWORDS) {
+    const value = schema[keyword];
+    if (isObject(value)) {
+      for (const [key, item] of Object.entries(value)) {
+        walkSchemas(item, visit, [...path, keyword, key]);
+      }
+    }
+  }
+}
+
+/**
+ * Makes the subschemas of the registered copy reachable whose JSON Pointer
+ * fragment hyperjump would misread (see `misread`): each gets a generated
+ * `$anchor` (or keeps its own), and local `$ref`s to them point at the
+ * anchor. Other references and locations stay as they are. Anchors don't
+ * change error locations, which hyperjump reports as JSON Pointers.
+ * Subschemas inside embedded `$id` resources aren't anchored: there,
+ * such names still can't be used.
+ *
+ * @param copy - The copy to register (from `forValues`), changed in place.
+ * @param document - The original document, which stays unchanged.
+ * @param base - The URI that the copy is registered under.
+ * @param embedded - The JSON Pointer of each embedded resource by its URI.
+ * @returns The URI to compile the subschema at a JSON Pointer of the
+ *   document by.
+ */
+function anchorLocations(
+  copy: Record<string, unknown>,
+  document: Record<string, unknown>,
+  base: string,
+  embedded: Map<string, string>
+): (pointer: string) => string {
+  const inEmbedded = (pointer: string) =>
+    [...embedded.values()].some(
+      (root) => pointer === root || pointer.startsWith(`${root}/`)
+    );
+  const used = new Set<string>();
+  walkSchemas(copy, (node) => {
+    if (typeof node.$anchor === "string") used.add(node.$anchor);
+  });
+  let count = 0;
+  const uriFor = (pointer: string): string => {
+    const byPointer = `${base}${fragment(pointer)}`;
+    const node = valueAt(copy, pointer);
+    // Only schemas of the root resource that the copy owns get an anchor
+    if (
+      !misread(fragment(pointer)) ||
+      inEmbedded(pointer) ||
+      !isObject(node) ||
+      node === valueAt(document, pointer)
+    ) {
+      return byPointer;
+    }
+    if (typeof node.$anchor !== "string") {
+      let name: string;
+      do {
+        count += 1;
+        name = `ecc-location-${count}`;
+      } while (used.has(name));
+      used.add(name);
+      node.$anchor = name;
+    }
+    return `${base}#${node.$anchor as string}`;
+  };
+  walkSchemas(copy, (node, at) => {
+    const ref = node.$ref;
+    if (
+      typeof ref !== "string" ||
+      !ref.startsWith("#") ||
+      !misread(ref) ||
+      inEmbedded(toPointer(at))
+    ) {
+      return;
+    }
+    const target = uriFor(fragmentPointer(ref) as string);
+    // The copy's own schema objects (from `forValues`), not the document's
+    // eslint-disable-next-line no-param-reassign
+    if (!target.startsWith(`${base}#/`)) node.$ref = target;
+  });
+  return uriFor;
+}
+
 /** Checks a document that names the profile; may throw. */
 async function checkDocument(
   document: Record<string, unknown>
@@ -398,6 +516,11 @@ async function checkDocument(
   if (taken !== undefined) {
     throw new Error(`The $id ${taken} is the $id of a schema in use.`);
   }
+  const uriFor = anchorLocations(copy, document, base, embedded);
+  const others = otherLocations(document).map(uriFor);
+  const decidingUris = decidingLocations(document).map(
+    (location) => [location, uriFor(location)] as const
+  );
   let compiled: Awaited<ReturnType<typeof validate>>;
   let compiledOutputs: Awaited<ReturnType<typeof validate>> | undefined;
   const deciding = new Map<string, Awaited<ReturnType<typeof validate>>>();
@@ -406,16 +529,16 @@ async function checkDocument(
     registerSchema(copy as SchemaObject, base);
     registered = true;
     compiled = await validate(`${base}#/properties/inputs`);
-    for (const location of otherLocations(document)) {
+    for (const uri of others) {
       // eslint-disable-next-line no-await-in-loop
-      await validate(`${base}${fragment(location)}`);
+      await validate(uri);
     }
     if (isObject(document.properties) && "outputs" in document.properties) {
       compiledOutputs = await validate(`${base}#/properties/outputs`);
     }
-    for (const location of decidingLocations(document)) {
+    for (const [location, uri] of decidingUris) {
       // eslint-disable-next-line no-await-in-loop
-      deciding.set(location, await validate(`${base}${fragment(location)}`));
+      deciding.set(location, await validate(uri));
     }
   } finally {
     if (registered) {

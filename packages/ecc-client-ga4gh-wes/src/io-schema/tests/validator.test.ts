@@ -475,3 +475,96 @@ describe("validateOutputs", () => {
     expect(without(1, "x").valid).to.equal(true);
   });
 });
+
+describe("names with '#'", () => {
+  const PROFILE = PROFILE_SCHEMA.$id as string;
+  const nullable = { anyOf: [{ type: "null" }, { type: "integer" }] };
+  const document = {
+    $schema: PROFILE,
+    type: "object",
+    properties: {
+      inputs: {
+        type: "object",
+        properties: {
+          "in#1": nullable,
+          "rec#": {
+            type: "object",
+            properties: {
+              "a#b": { oneOf: [{ type: "string" }, { type: "integer" }] },
+              "c#d": {
+                if: { type: "string" },
+                then: { minLength: 2 },
+              },
+              "e#f": { type: "array", contains: { const: 1 } },
+            },
+          },
+          ref: { $ref: "#/$defs/x%23y" },
+        },
+      },
+      outputs: { type: "object", properties: { "x#y": nullable } },
+    },
+    $defs: { "x#y": { type: "integer" }, "unused#": { type: "string" } },
+  };
+
+  const check = async () => {
+    const result = await checkIoSchema(document);
+    if (!result.valid) throw new Error(JSON.stringify(result.errors));
+    return result;
+  };
+
+  it("accepts the schema", async () => {
+    expect((await checkIoSchema(document)).valid).to.equal(true);
+  });
+
+  it("validates at deciding locations under such names", async () => {
+    const { validateAt } = await check();
+    const at = (pointer: string, value: unknown) =>
+      validateAt?.(pointer, value);
+    const inputs = "/properties/inputs/properties";
+    expect(at(`${inputs}/in#1/anyOf/1`, 3)).to.equal(true);
+    expect(at(`${inputs}/in#1/anyOf/1`, "x")).to.equal(false);
+    const rec = `${inputs}/rec#/properties`;
+    expect(at(`${rec}/a#b/oneOf/0`, "s")).to.equal(true);
+    expect(at(`${rec}/a#b/oneOf/0`, 1)).to.equal(false);
+    expect(at(`${rec}/c#d/if`, "s")).to.equal(true);
+    expect(at(`${rec}/c#d/if`, 1)).to.equal(false);
+    expect(at(`${rec}/e#f/contains`, 1)).to.equal(true);
+    expect(at(`${rec}/e#f/contains`, 2)).to.equal(false);
+    expect(at("/properties/outputs/properties/x#y/anyOf/0", null)).to.equal(
+      true
+    );
+  });
+
+  it("keeps existing anchors, avoids their names and leaves the document unchanged", async () => {
+    const withAnchors = {
+      ...document,
+      $defs: {
+        "x#y": { type: "integer", $anchor: "own" },
+        taken: { $anchor: "ecc-location-1", type: "string" },
+        "z#": { $ref: "#/$defs/x%23y" },
+      },
+    };
+    const before = JSON.stringify(withAnchors);
+    const result = await checkIoSchema(withAnchors);
+    expect(result.valid).to.equal(true);
+    expect(JSON.stringify(withAnchors)).to.equal(before);
+    if (result.valid) {
+      expect(result.validateInputs({ ref: "y" }).errors[0]).to.include({
+        pointer: "/ref",
+        schemaPointer: "/$defs/x#y",
+      });
+    }
+  });
+
+  it("validates inputs and outputs under such names", async () => {
+    const { validateInputs, validateOutputs } = await check();
+    expect(validateInputs?.({ "in#1": null, ref: 2 }).valid).to.equal(true);
+    const invalid = validateInputs?.({ "in#1": "x", ref: "y" });
+    expect(invalid?.errors.map(({ pointer }) => pointer)).to.include.members([
+      "/in#1",
+      "/ref",
+    ]);
+    expect(validateOutputs?.(null, "x#y").valid).to.equal(true);
+    expect(validateOutputs?.("x", "x#y").errors[0].pointer).to.equal("/x#y");
+  });
+});
