@@ -5,6 +5,7 @@ import {
   getBinding,
   toWorkflowParams,
   TranslationError,
+  unsupportedBy,
 } from "../bindings.js";
 import { PROFILE_SCHEMA } from "../profile.js";
 import { setIoSchemaValidator, getIoSchemaValidator } from "../validator.js";
@@ -376,5 +377,44 @@ describe("buildRunRequest", () => {
       buildRunRequest(schema, {}, { workflowUrl: `${url}#other` })
     );
     expect(error).to.be.instanceOf(TranslationError);
+  });
+});
+
+describe("unsupportedBy", () => {
+  const serviceInfo = {
+    workflow_type_versions: {
+      NFL: { workflow_type_version: ["DSL2"] },
+      CWL: { workflow_type_version: [] },
+    },
+  };
+
+  it("accepts listed types and versions, and any version of an empty list", () => {
+    expect(
+      unsupportedBy(serviceInfo, {
+        descriptorType: "NFL",
+        descriptorTypeVersion: "DSL2",
+      })
+    ).to.equal(null);
+    expect(unsupportedBy(serviceInfo, { descriptorType: "NFL" })).to.equal(
+      null
+    );
+    expect(
+      unsupportedBy(serviceInfo, {
+        descriptorType: "CWL",
+        descriptorTypeVersion: "v1.2",
+      })
+    ).to.equal(null);
+  });
+
+  it("refuses other types and versions", () => {
+    expect(unsupportedBy(serviceInfo, { descriptorType: "WDL" })).to.match(
+      /doesn't run WDL/
+    );
+    expect(
+      unsupportedBy(serviceInfo, {
+        descriptorType: "NFL",
+        descriptorTypeVersion: "DSL1",
+      })
+    ).to.match(/runs DSL2/);
   });
 });

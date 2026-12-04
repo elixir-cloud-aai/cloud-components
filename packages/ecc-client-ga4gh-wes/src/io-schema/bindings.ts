@@ -18,7 +18,7 @@
  * document, references inside embedded `$id` resources and `$dynamicRef`
  * are rejected rather than skipped.
  */
-import type { RunRequest } from "../providers/wes-provider.js";
+import type { RunRequest, ServiceInfo } from "../providers/wes-provider.js";
 import {
   checkFileValue,
   DEFAULT_ALLOWED_SCHEMES,
@@ -705,4 +705,34 @@ export async function buildRunRequest(
     workflow_type_version: binding.descriptorTypeVersion,
     workflow_url: workflowUrl,
   };
+}
+
+/**
+ * Whether a WES service runs workflows of a binding, by its `service-info`
+ * (`workflow_type_versions`).
+ *
+ * @param serviceInfo - The service's `service-info`.
+ * @param binding - The descriptor type and, if known, its version.
+ * @returns `null` if it does, else why not.
+ */
+export function unsupportedBy(
+  serviceInfo: Pick<ServiceInfo, "workflow_type_versions">,
+  binding: Pick<EngineBinding, "descriptorType" | "descriptorTypeVersion">
+): string | null {
+  const versions =
+    serviceInfo.workflow_type_versions?.[binding.descriptorType]
+      ?.workflow_type_version;
+  if (!versions) {
+    return `This WES service doesn't run ${binding.descriptorType} workflows.`;
+  }
+  if (
+    binding.descriptorTypeVersion !== undefined &&
+    versions.length > 0 &&
+    !versions.includes(binding.descriptorTypeVersion)
+  ) {
+    return `This WES service doesn't run ${binding.descriptorType} ${
+      binding.descriptorTypeVersion
+    } workflows (it runs ${versions.join(", ")}).`;
+  }
+  return null;
 }

@@ -1,5 +1,6 @@
 import { LitElement, html, css } from "lit";
 import { property, state } from "lit/decorators.js";
+import { keyed } from "lit/directives/keyed.js";
 import { GlobalStyles } from "../../global.js";
 import { ComponentStyles as TailwindStyles } from "./tw-styles.js";
 import {
@@ -9,6 +10,17 @@ import {
   WorkflowType,
 } from "../../providers/wes-provider.js";
 import { RestWesProvider } from "../../providers/rest-wes-provider.js";
+import {
+  buildRunRequest,
+  getBinding,
+  TranslationError,
+  unsupportedBy,
+} from "../../io-schema/bindings.js";
+import type { EngineBinding } from "../../io-schema/bindings.js";
+import type { EngineProfile } from "../../io-schema/engine-profiles.js";
+import { trsDescriptorUrl } from "../../io-schema/trs.js";
+import { DEFAULT_ALLOWED_SCHEMES } from "../../io-schema/files.js";
+import type { IoFormChange } from "../io-form/io-form.js";
 import "@elixir-cloud/design/components/button/index.js";
 import "@elixir-cloud/design/components/input/index.js";
 import "@elixir-cloud/design/components/select/index.js";
@@ -19,6 +31,33 @@ import "@elixir-cloud/design/components/collapsible/index.js";
 import "@elixir-cloud/design/components/code/index.js";
 
 /**
+ * The TRS tool version that a run in schema mode runs: where the workflow
+ * URL and, if the IO schema has none, the descriptor type version come
+ * from.
+ */
+export interface TrsToolVersionRef {
+  /** Base URL of the TRS API, e.g. `https://trs.example.org/ga4gh/trs/v2` */
+  trsUrl: string;
+  /** `Tool.id` */
+  toolId: string;
+  /** `ToolVersion.id` */
+  versionId: string;
+  /**
+   * Path of the primary descriptor as TRS lists it (see
+   * `findPrimaryDescriptorPath`); else `primary_descriptor_path` of the
+   * schema's `x-ga4gh-workflow`; without either, the URL has no path
+   */
+  primaryDescriptorPath?: string | null;
+  /** `descriptor_type_version` values of the tool version for the type */
+  descriptorTypeVersions?: string[];
+  /**
+   * URL of the primary descriptor at its source (the TRS descriptor's
+   * `url`), for engine profiles that fetch from there
+   */
+  primaryDescriptorUrl?: string;
+}
+
+/**
  * @summary Component for submitting workflow runs to a WES service
  * @since 0.1.0
  *
@@ -27,6 +66,16 @@ import "@elixir-cloud/design/components/code/index.js";
  * @property {string} defaultWorkflowType - Default workflow type (CWL, WDL, etc.)
  * @property {boolean} allowFileUpload - Whether to allow file uploads for workflow attachments
  * @property {WesProvider} provider - Custom data provider (optional, overrides baseUrl)
+ * @property {object} ioSchema - An IO schema (GA4GH IO Schema Profile
+ *   0.3.0). With it, the run is created in schema mode: an input form from
+ *   the schema instead of the workflow URL, type, version and parameters,
+ *   which are built from the schema, the values and `trsToolVersion`.
+ * @property {TrsToolVersionRef} trsToolVersion - The TRS tool version to
+ *   run in schema mode.
+ * @property {EngineProfile} engineProfile - Changes the built request for
+ *   a particular WES server (e.g. `conquestEngineProfile`); optional.
+ * @property {string[]} allowedSchemes - URI schemes that file references
+ *   may have in schema mode; default `drs https`.
  *
  * @fires ecc-run-submitted - Fired when a workflow run is successfully submitted
  * @fires ecc-run-create-failed - Fired when run creation fails
@@ -66,6 +115,12 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
 
   @property({ type: Boolean, reflect: true }) allowFileUpload = true;
   @property({ attribute: false }) provider?: WesProvider;
+  @property({ attribute: false }) ioSchema?: unknown;
+  @property({ attribute: false }) trsToolVersion?: TrsToolVersionRef;
+  @property({ attribute: false }) engineProfile?: EngineProfile;
+  @property({ attribute: false }) allowedSchemes: string[] = [
+    ...DEFAULT_ALLOWED_SCHEMES,
+  ];
 
   @state() private serviceInfo: ServiceInfo | null = null;
   @state() private loading = false;
@@ -73,6 +128,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   @state() private error: string | null = null;
   @state() private success: string | null = null;
   @state() private attachedFiles: File[] = [];
+  @state() private ioChange: IoFormChange | null = null;
+  @state() private ioFormKey = 0;
   @state() private tags: { key: string; value: string }[] = [
     { key: "", value: "" },
   ];
@@ -113,6 +170,16 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   }
 
   protected updated(changedProperties: Map<PropertyKey, unknown>): void {
+    if (
+      changedProperties.has("ioSchema") &&
+      this.ioSchema &&
+      !customElements.get("ecc-client-ga4gh-wes-io-form")
+    ) {
+      // Loaded on demand, not imported statically: a static import makes
+      // the docs app's server-side prerendering of the I/O form page fail
+      // (Lit SSR, "this._$EM is not a function")
+      import("../io-form/index.js");
+    }
     if (changedProperties.has("baseUrl") && this.baseUrl && !this.provider) {
       this._provider = new RestWesProvider(this.baseUrl);
       this.loadServiceInfo();
@@ -182,6 +249,72 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     } finally {
       this.loading = false;
     }
+  }
+
+  /**
+   * In schema mode, the binding (type, version, entry point) and the
+   * workflow URL, or why the run can't be created.
+   */
+  private schemaRun():
+    | { binding: EngineBinding; workflowUrl: string; error: null }
+    | { error: string } {
+    const trs = this.trsToolVersion;
+    if (!trs) {
+      return {
+        error:
+          "Schema mode needs the TRS tool version to run (trsToolVersion).",
+      };
+    }
+    let binding: EngineBinding;
+    try {
+      binding = getBinding(this.ioSchema);
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+    if (binding.descriptorTypeVersion === undefined) {
+      const offered = trs.descriptorTypeVersions ?? [];
+      const supported =
+        this.serviceInfo?.workflow_type_versions?.[binding.descriptorType]
+          ?.workflow_type_version ?? [];
+      const version =
+        offered.find((candidate) => supported.includes(candidate)) ??
+        offered[0];
+      if (version === undefined) {
+        return {
+          error:
+            "The workflow's language version is unknown: neither the IO schema nor the TRS tool version names one.",
+        };
+      }
+      binding = { ...binding, descriptorTypeVersion: version };
+    }
+    if (this.serviceInfo) {
+      const unsupported = unsupportedBy(this.serviceInfo, binding);
+      if (unsupported) return { error: unsupported };
+    }
+    const block = (this.ioSchema as Record<string, unknown>)[
+      "x-ga4gh-workflow"
+    ] as Record<string, unknown>;
+    const declaredPath =
+      typeof block.primary_descriptor_path === "string"
+        ? block.primary_descriptor_path
+        : undefined;
+    try {
+      const workflowUrl = trsDescriptorUrl(
+        trs.trsUrl,
+        trs.toolId,
+        trs.versionId,
+        binding.descriptorType,
+        trs.primaryDescriptorPath ?? declaredPath
+      );
+      return { binding, workflowUrl, error: null };
+    } catch (err) {
+      return { error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  private handleIoFormChange(e: CustomEvent<IoFormChange>): void {
+    e.stopPropagation();
+    this.ioChange = e.detail;
   }
 
   public handleInputChange(
@@ -343,13 +476,60 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     return null;
   }
 
+  /** Why the run can't be submitted in schema mode, or `null`. */
+  private validateSchemaForm(): string | null {
+    const run = this.schemaRun();
+    if (run.error !== null) return run.error;
+    if (!this.ioChange?.valid) {
+      return "Some inputs are missing or not valid.";
+    }
+    try {
+      JSON.parse(this.formData.workflowEngineParams);
+    } catch {
+      return "Workflow engine parameters must be valid JSON";
+    }
+    return null;
+  }
+
+  /**
+   * Builds the run request of schema mode: the profile's engine binding,
+   * then the engine profile, if any, over the user's engine parameters.
+   */
+  private async buildSchemaRequest(
+    engineParameters: Record<string, string>
+  ): Promise<RunRequest> {
+    const run = this.schemaRun();
+    if (run.error !== null) throw new Error(run.error);
+    const built = await buildRunRequest(
+      this.ioSchema,
+      this.ioChange?.values ?? {},
+      {
+        workflowUrl: run.workflowUrl,
+        binding: run.binding,
+        allowedSchemes: this.allowedSchemes,
+      }
+    );
+    const request: RunRequest = {
+      ...built,
+      workflow_engine_parameters: engineParameters,
+    };
+    return this.engineProfile
+      ? this.engineProfile.apply(request, {
+          descriptorType: run.binding.descriptorType,
+          primaryDescriptorUrl: this.trsToolVersion?.primaryDescriptorUrl,
+        })
+      : request;
+  }
+
   private async handleSubmit(): Promise<void> {
     if (!this._provider) {
       this.error = "No provider available";
       return;
     }
 
-    const validationError = this.validateForm();
+    const validationError = this.ioSchema
+      ? this.validateSchemaForm()
+      : this.validateForm();
     if (validationError) {
       this.error = validationError;
       return;
@@ -368,18 +548,24 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         }
       }
 
-      const runRequest: RunRequest = {
-        workflow_url: this.formData.workflowUrl.trim(),
-        workflow_type: this.formData.workflowType,
-        workflow_type_version: this.formData.workflowTypeVersion,
-        workflow_params: JSON.parse(this.formData.workflowParams),
-        workflow_engine_parameters: JSON.parse(
-          this.formData.workflowEngineParams
-        ),
-        tags: Object.keys(tagsObject).length > 0 ? tagsObject : undefined,
-        workflow_attachment:
-          this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
-      };
+      const engineParameters = JSON.parse(this.formData.workflowEngineParams);
+      const runRequest: RunRequest = this.ioSchema
+        ? {
+            ...(await this.buildSchemaRequest(engineParameters)),
+            tags: Object.keys(tagsObject).length > 0 ? tagsObject : undefined,
+            workflow_attachment:
+              this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
+          }
+        : {
+            workflow_url: this.formData.workflowUrl.trim(),
+            workflow_type: this.formData.workflowType,
+            workflow_type_version: this.formData.workflowTypeVersion,
+            workflow_params: JSON.parse(this.formData.workflowParams),
+            workflow_engine_parameters: engineParameters,
+            tags: Object.keys(tagsObject).length > 0 ? tagsObject : undefined,
+            workflow_attachment:
+              this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
+          };
 
       const result = await this._provider.runWorkflow(runRequest);
 
@@ -400,8 +586,12 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       // Reset form
       this.resetForm();
     } catch (err) {
-      this.error =
-        err instanceof Error ? err.message : "Failed to submit workflow";
+      if (err instanceof TranslationError) {
+        this.error = `${err.pointer || "/"}: ${err.message}`;
+      } else {
+        this.error =
+          err instanceof Error ? err.message : "Failed to submit workflow";
+      }
       console.error("Failed to submit workflow:", err);
 
       // Emit error event
@@ -434,8 +624,45 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     };
     this.tags = [{ key: "", value: "" }];
     this.attachedFiles = [];
+    this.ioChange = null;
+    this.ioFormKey += 1;
     this.error = null;
     this.success = null;
+  }
+
+  private renderSchemaFields() {
+    const run = this.schemaRun();
+    return html`
+      <div class="grid gap-4">
+        ${run.error === null
+          ? html`
+              <dl class="grid gap-1 text-sm" data-workflow>
+                <div class="flex gap-2">
+                  <dt class="font-medium">Workflow</dt>
+                  <dd>
+                    ${run.binding.descriptorType}
+                    ${run.binding.descriptorTypeVersion}
+                  </dd>
+                </div>
+                <div class="flex gap-2">
+                  <dt class="font-medium">URL</dt>
+                  <dd class="break-all text-muted-foreground">
+                    ${run.workflowUrl}
+                  </dd>
+                </div>
+              </dl>
+            `
+          : html`<div class="error-message" role="alert">${run.error}</div>`}
+        ${keyed(
+          this.ioFormKey,
+          html`<ecc-client-ga4gh-wes-io-form
+            .schema=${this.ioSchema}
+            .allowedSchemes=${this.allowedSchemes}
+            @ecc-io-form-changed=${this.handleIoFormChange}
+          ></ecc-client-ga4gh-wes-io-form>`
+        )}
+      </div>
+    `;
   }
 
   private renderBasicFields() {
@@ -744,7 +971,10 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
           }}
         >
           <div class="space-y-6">
-            ${this.renderBasicFields()} ${this.renderAdvancedFields()}
+            ${this.ioSchema
+              ? this.renderSchemaFields()
+              : this.renderBasicFields()}
+            ${this.renderAdvancedFields()}
           </div>
 
           <!-- Messages -->
@@ -777,9 +1007,11 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
                 @click=${this.handleSubmit}
                 ?disabled=${this.submitting ||
                 this.loading ||
-                !this.formData.workflowUrl ||
-                !this.formData.workflowType ||
-                !this.formData.workflowTypeVersion}
+                (this.ioSchema
+                  ? this.schemaRun().error !== null || !this.ioChange?.valid
+                  : !this.formData.workflowUrl ||
+                    !this.formData.workflowType ||
+                    !this.formData.workflowTypeVersion)}
               >
                 ${this.submitting ? "Submitting..." : "Submit Run"}
               </ecc-utils-design-button>
