@@ -5,6 +5,7 @@ import sinon from "sinon";
 import "../index.js";
 import { ECCClientGa4ghWesRunOutput } from "../run-output.js";
 import type { WesOutputProvider } from "../../../providers/index.js";
+import { setDescriptionFormat } from "../../../io-schema/descriptions.js";
 
 const REPORT = "s3://bucket/run/report.html";
 const COUNTS = "s3://bucket/run/read_counts.tsv";
@@ -106,6 +107,44 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
     expect(root(el).textContent).to.contain("<b>Samples</b>");
     expect(root(el).textContent).to.contain("<img src=x onerror=alert(1)>");
     expect(root(el).textContent).to.contain("2");
+  });
+
+  it("shows Markdown descriptions as text by default", async () => {
+    const el = await render(
+      {
+        type: "integer",
+        description: "see [docs](https://example.org) *now*",
+        "x-ga4gh-description-format": "markdown",
+      },
+      2
+    );
+    expect(root(el).querySelector("a, em")).to.equal(null);
+    expect(
+      root(el).querySelector("[data-description]")?.textContent
+    ).to.contain("[docs](https://example.org)");
+  });
+
+  it("renders Markdown descriptions once switched on", async () => {
+    setDescriptionFormat("markdown");
+    try {
+      const el = await render(
+        {
+          type: "integer",
+          description:
+            "see [docs](https://example.org), [bad](javascript:x) *now*",
+          "x-ga4gh-description-format": "markdown",
+        },
+        2
+      );
+      const description = root(el).querySelector("[data-description]");
+      expect(description?.querySelector("em")?.textContent).to.equal("now");
+      const links = description?.querySelectorAll("a") ?? [];
+      expect(links).to.have.length(1);
+      expect(links[0].getAttribute("href")).to.equal("https://example.org");
+      expect(description?.textContent).to.contain("bad");
+    } finally {
+      setDescriptionFormat("plain");
+    }
   });
 
   it("falls back to the name of the output as its title", async () => {
