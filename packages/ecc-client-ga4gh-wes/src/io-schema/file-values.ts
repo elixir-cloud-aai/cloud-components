@@ -5,14 +5,17 @@
  * walk the values along the schema and check strings at the locations where
  * a file reference applies.
  *
- * The walk follows `$ref` (by JSON Pointer from the root, none inside an
- * embedded `$id` resource), `allOf`, `anyOf`, `oneOf`, `if`/`then`/`else`
- * (both branches), `dependentSchemas`, `properties`, `patternProperties`,
- * `additionalProperties`, `unevaluatedProperties`, `prefixItems`, `items`,
- * `unevaluatedItems` and `contains`. In a union, a string that a branch
- * without a file reference takes (by `type`, `const`, `enum` and `pattern`)
- * isn't checked as a file reference. Values nested too deeply, or schemas
- * too large to walk, fail closed.
+ * The walk follows `$ref` (JSON Pointers, `$anchor`s and absolute URIs of
+ * the document and its embedded `$id` resources), `allOf`, `anyOf`,
+ * `oneOf`, `if`/`then`/`else` (both branches), `dependentSchemas`,
+ * `properties`, `patternProperties`, `additionalProperties`,
+ * `unevaluatedProperties`, `prefixItems`, `items`, `unevaluatedItems` and
+ * `contains`. It doesn't evaluate which branches apply, so it may check
+ * more than validation does, never less. In a union, a string isn't
+ * checked as a file reference if a branch without a file reference surely
+ * takes it: one with only `type`, `const`, `enum`, `pattern`,
+ * `minLength`, `maxLength`, `allOf` and `$ref` (and annotations). Values
+ * nested too deeply, or schemas too large to walk, fail closed.
  */
 import { checkFileValue, DEFAULT_ALLOWED_SCHEMES } from "./files.js";
 import { parsePointer, toPointer } from "./pointer.js";
@@ -35,19 +38,81 @@ export interface FileValueError {
   message: string;
 }
 
-/** The schema at a local reference (`#/...`), or `undefined`. */
-function target(document: unknown, ref: string): unknown {
-  if (!ref.startsWith("#")) return undefined;
+/** The base URI of a document without an absolute `$id` of its own */
+const ROOT = "https://ecc-io-schema.invalid/root.json";
+
+/** Keywords whose values are data, not schemas */
+const DATA_KEYWORDS = new Set(["const", "enum", "default", "examples"]);
+
+/** Resolves a `$ref` held by a schema node of the document. */
+type Resolve = (ref: string, holder: object) => unknown;
+
+/** A URI resolved against a base, or `undefined` if it isn't one. */
+function resolveUri(reference: string, base: string): string | undefined {
   try {
-    let value: unknown = document;
-    for (const segment of parsePointer(decodeURIComponent(ref.slice(1)))) {
+    return new URL(reference, base).href;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A resolver of the references in a document: by the `$id`s of the
+ * document and its embedded resources, their `$anchor`s and JSON Pointers.
+ */
+function resolverOf(document: unknown): Resolve {
+  const resources = new Map<string, unknown>();
+  const anchors = new Map<string, unknown>();
+  const bases = new WeakMap<object, string>();
+  const rootId =
+    isObject(document) && typeof document.$id === "string"
+      ? resolveUri(document.$id, ROOT)?.split("#")[0]
+      : undefined;
+  const index = (node: unknown, base: string, depth: number): void => {
+    if (depth > MAX_DEPTH || typeof node !== "object" || node === null) return;
+    if (Array.isArray(node)) {
+      node.forEach((item) => index(item, base, depth + 1));
+      return;
+    }
+    let inner = base;
+    const record = node as Record<string, unknown>;
+    if (typeof record.$id === "string") {
+      inner = resolveUri(record.$id, base)?.split("#")[0] ?? base;
+      if (!resources.has(inner)) resources.set(inner, node);
+    }
+    if (typeof record.$anchor === "string") {
+      anchors.set(`${inner}#${record.$anchor}`, node);
+    }
+    bases.set(node, inner);
+    for (const [key, value] of Object.entries(record)) {
+      if (!DATA_KEYWORDS.has(key)) index(value, inner, depth + 1);
+    }
+  };
+  const root = rootId ?? ROOT;
+  resources.set(root, document);
+  index(document, root, 0);
+  return (ref, holder) => {
+    const uri = resolveUri(ref, bases.get(holder) ?? root);
+    if (uri === undefined) return undefined;
+    const hash = uri.indexOf("#");
+    const resource = hash === -1 ? uri : uri.slice(0, hash);
+    const fragment = hash === -1 ? "" : uri.slice(hash + 1);
+    if (!resources.has(resource)) return undefined;
+    if (fragment === "") return resources.get(resource);
+    let pointer: string;
+    try {
+      pointer = decodeURIComponent(fragment);
+    } catch {
+      return undefined;
+    }
+    if (!pointer.startsWith("/")) return anchors.get(`${resource}#${pointer}`);
+    let value = resources.get(resource);
+    for (const segment of parsePointer(pointer)) {
       if (!isObject(value) && !Array.isArray(value)) return undefined;
       value = (value as Record<string, unknown>)[segment];
     }
     return value;
-  } catch {
-    return undefined;
-  }
+  };
 }
 
 /** A regular expression of a schema, or `undefined` if it doesn't compile. */
@@ -59,28 +124,82 @@ function regexOf(pattern: string): RegExp | undefined {
   }
 }
 
+/** Keywords a branch may have and still surely take a string */
+const PLAIN_KEYWORDS = new Set([
+  "type",
+  "const",
+  "enum",
+  "pattern",
+  "minLength",
+  "maxLength",
+  "allOf",
+  "$ref",
+  "$id",
+  "$anchor",
+  "$schema",
+  "$comment",
+  "title",
+  "description",
+  "default",
+  "examples",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+]);
+
 /**
- * Whether a union branch without a file reference takes a string, by its
- * `type`, `const`, `enum` and `pattern` (after one local `$ref`).
+ * Whether a union branch without a file reference surely takes a string:
+ * every keyword it has (also through `allOf` and `$ref`) is one of
+ * `PLAIN_KEYWORDS` or an `x-ga4gh-*` annotation, and the value passes it.
+ * Anything else counts as not taking it, so that the value is checked.
  */
-function takesString(document: unknown, branch: unknown, value: string) {
-  let schema = branch;
-  if (isObject(schema) && typeof schema.$ref === "string") {
-    schema = target(document, schema.$ref);
-  }
-  if (!isObject(schema) || isObject(schema["x-ga4gh-file"])) return false;
-  const { type } = schema;
+function takesString(
+  resolve: Resolve,
+  branch: unknown,
+  value: string,
+  depth = 0
+): boolean {
+  if (branch === true) return true;
+  if (!isObject(branch) || depth > MAX_DEPTH) return false;
+  if (isObject(branch["x-ga4gh-file"])) return false;
+  const known = Object.keys(branch).every(
+    (key) => PLAIN_KEYWORDS.has(key) || key.startsWith("x-ga4gh-")
+  );
+  if (!known) return false;
+  const { type } = branch;
   if (
     type !== undefined &&
     !(Array.isArray(type) ? type : [type]).includes("string")
   ) {
     return false;
   }
-  if ("const" in schema && schema.const !== value) return false;
-  if (Array.isArray(schema.enum) && !schema.enum.includes(value)) return false;
-  if (typeof schema.pattern === "string") {
-    const regex = regexOf(schema.pattern);
+  if ("const" in branch && branch.const !== value) return false;
+  if (Array.isArray(branch.enum) && !branch.enum.includes(value)) return false;
+  if (typeof branch.pattern === "string") {
+    const regex = regexOf(branch.pattern);
     if (!regex || !regex.test(value)) return false;
+  }
+  const { length } = [...value];
+  if (typeof branch.minLength === "number" && length < branch.minLength) {
+    return false;
+  }
+  if (typeof branch.maxLength === "number" && length > branch.maxLength) {
+    return false;
+  }
+  if (
+    typeof branch.$ref === "string" &&
+    !takesString(resolve, resolve(branch.$ref, branch), value, depth + 1)
+  ) {
+    return false;
+  }
+  if (
+    "allOf" in branch &&
+    !(
+      Array.isArray(branch.allOf) &&
+      branch.allOf.every((part) => takesString(resolve, part, value, depth + 1))
+    )
+  ) {
+    return false;
   }
   return true;
 }
@@ -107,6 +226,7 @@ export function fileValueErrors(
       errors.set(pointer, { pointer, path: [...path], message });
     }
   };
+  const resolve = resolverOf(document);
   let visits = 0;
   let tooLarge = false;
 
@@ -119,8 +239,7 @@ export function fileValueErrors(
     node: unknown,
     value: unknown,
     path: (string | number)[],
-    seen: Set<object>,
-    outerResource = false
+    seen: Set<object>
   ): void => {
     if (!isObject(node) || seen.has(node) || tooLarge) return;
     seen.add(node);
@@ -133,14 +252,10 @@ export function fileValueErrors(
       refuse(path, "These values are nested too deeply to check.");
       return;
     }
-    const inResource =
-      outerResource || (node !== schema && typeof node.$id === "string");
-    const here = (child: unknown) => walk(child, value, path, seen, inResource);
+    const here = (child: unknown) => walk(child, value, path, seen);
 
     // Schemas that apply at the same location
-    if (!inResource && typeof node.$ref === "string") {
-      here(target(document, node.$ref));
-    }
+    if (typeof node.$ref === "string") here(resolve(node.$ref, node));
     for (const keyword of ["allOf", "then", "else"]) {
       const applied = node[keyword];
       if (Array.isArray(applied)) applied.forEach(here);
@@ -152,7 +267,7 @@ export function fileValueErrors(
         // A string that a branch without a file reference takes isn't one
         const plain =
           typeof value === "string" &&
-          branches.some((branch) => takesString(document, branch, value));
+          branches.some((branch) => takesString(resolve, branch, value));
         if (!plain) branches.forEach(here);
       }
     }
@@ -169,7 +284,7 @@ export function fileValueErrors(
 
     // Values inside: a new location, with its own schema nodes
     const inside = (child: unknown, item: unknown, key: string | number) =>
-      walk(child, item, [...path, key], new Set(), inResource);
+      walk(child, item, [...path, key], new Set());
     if (Array.isArray(value)) {
       const prefix = Array.isArray(node.prefixItems) ? node.prefixItems : [];
       const rest = "items" in node ? node.items : node.unevaluatedItems;

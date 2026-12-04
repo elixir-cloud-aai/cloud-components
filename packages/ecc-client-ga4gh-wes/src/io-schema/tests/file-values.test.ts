@@ -163,4 +163,66 @@ describe("fileValueErrors", () => {
       )
     ).to.deep.equal(["/a"]);
   });
+
+  it("checks a string as a file reference unless another branch surely takes it", () => {
+    const document = {
+      $defs: {
+        a: { $ref: "#/$defs/b" },
+        b: { type: "string", pattern: "^z" },
+      },
+    };
+    const schema = {
+      properties: {
+        nested: {
+          anyOf: [FILE, { type: "string", allOf: [{ pattern: "^x" }] }],
+        },
+        chain: { anyOf: [FILE, { $ref: "#/$defs/a" }] },
+        not: { anyOf: [FILE, { type: "string", not: { const: "y" } }] },
+        format: { anyOf: [FILE, { type: "string", format: "date" }] },
+        long: { anyOf: [FILE, { type: "string", maxLength: 3 }] },
+      },
+    };
+    expect(
+      pointers(
+        schema,
+        { nested: BAD, chain: BAD, not: BAD, format: BAD, long: BAD },
+        document
+      )
+    ).to.deep.equal(["/nested", "/chain", "/not", "/format", "/long"]);
+    expect(
+      pointers(schema, { nested: "x:/a", chain: "z:/b", long: "a:b" }, document)
+    ).to.deep.equal([]);
+  });
+
+  it("follows absolute, embedded and anchor references", () => {
+    const document = {
+      $id: "https://example.org/io.json",
+      $defs: {
+        f: FILE,
+        embedded: { $id: "https://example.org/e.json", ...FILE },
+        resource: {
+          $id: "inner/r.json",
+          $defs: { f: FILE },
+          type: "object",
+          properties: { x: { $ref: "#/$defs/f" } },
+        },
+        anchored: { $anchor: "file", ...FILE },
+      },
+    };
+    const schema = {
+      properties: {
+        absolute: { $ref: "https://example.org/io.json#/$defs/f" },
+        embedded: { $ref: "https://example.org/e.json" },
+        relative: { $ref: "inner/r.json" },
+        anchor: { $ref: "#file" },
+      },
+    };
+    expect(
+      pointers(
+        schema,
+        { absolute: BAD, embedded: BAD, relative: { x: BAD }, anchor: BAD },
+        document
+      )
+    ).to.deep.equal(["/absolute", "/embedded", "/relative/x", "/anchor"]);
+  });
 });
