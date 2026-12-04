@@ -123,15 +123,40 @@ const render = async (
   const el = await fixture<ECCClientGa4ghWesRunCreate>(
     html`<ecc-client-ga4gh-wes-run-create
       .provider=${provider}
-      .ioSchema=${SCHEMA}
-      .trsToolVersion=${TRS}
+      .ioSchema=${extra.ioSchema ?? SCHEMA}
+      .trsToolVersion=${extra.trsToolVersion ?? TRS}
       .engineProfile=${extra.engineProfile}
     ></ecc-client-ga4gh-wes-run-create>`
   );
+  // The I/O form is loaded on demand: wait until it is defined and has
+  // rendered (and emitted its first change) before tests enter values
   await waitUntil(() => ioForm(el), "no I/O form", { timeout: 5000 });
+  await customElements.whenDefined("ecc-client-ga4gh-wes-io-form");
+  await (ioForm(el) as unknown as { updateComplete: Promise<unknown> })
+    .updateComplete;
   await el.updateComplete;
   return el;
 };
+
+/** A promise with its resolve function. */
+const deferred = <T>() => {
+  let settle: ((value: T) => void) | undefined;
+  const promise = new Promise<T>((resolve) => {
+    settle = resolve;
+  });
+  return { promise, resolve: (value: T) => settle?.(value) };
+};
+
+/** Waits for the given time. */
+const pause = (ms: number) =>
+  new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+
+const errorText = (el: ECCClientGa4ghWesRunCreate) =>
+  [...root(el).querySelectorAll(".error-message")]
+    .map((node) => node.textContent)
+    .join(" ");
 
 describe("ecc-client-ga4gh-wes-run-create", () => {
   describe("raw mode", () => {
@@ -202,6 +227,45 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
       });
     });
 
+    it("keeps the user's engine parameters under the profile's", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const el = await render(provider, {
+        engineProfile: conquestEngineProfile,
+      });
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      el.handleInputChange(
+        "workflowEngineParams",
+        '{"profile": "docker", "revision": "main"}'
+      );
+      await el.updateComplete;
+      const submitted = oneEvent(el, "ecc-run-submitted");
+      submitButton(el).click();
+      await submitted;
+      expect(provider.submitted[0].workflow_engine_parameters).to.deep.equal({
+        profile: "docker",
+        revision: SHA,
+        main_script: "main.nf",
+      });
+    });
+
+    it("reports a request that the engine profile refuses", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const el = await render(provider, {
+        engineProfile: conquestEngineProfile,
+        trsToolVersion: {
+          ...TRS,
+          primaryDescriptorUrl:
+            "https://raw.githubusercontent.com/org/repo/main/main.nf",
+        },
+      });
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      const failed = oneEvent(el, "ecc-run-create-failed");
+      submitButton(el).click();
+      const event = await failed;
+      expect(event.detail.error).to.be.a("string");
+      expect(provider.submitted).to.have.length(0);
+    });
+
     it("keeps the submit button off while the values are invalid", async () => {
       const el = await render(new FakeProvider(NFL_ONLY));
       await enter(el, {}, false);
@@ -248,6 +312,118 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
         "JSON object"
       );
       expect(provider.submitted).to.have.length(0);
+    });
+
+    it("submits once when clicked twice", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const el = await render(provider);
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      const submitted = oneEvent(el, "ecc-run-submitted");
+      submitButton(el).click();
+      submitButton(el).click();
+      await submitted;
+      // Give a second submission time to reach the provider
+      await pause(100);
+      expect(provider.submitted).to.have.length(1);
+    });
+
+    it("drops the values of a replaced schema", async () => {
+      const el = await render(new FakeProvider(NFL_ONLY));
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      expect(submitButton(el).disabled).to.equal(false);
+      el.ioSchema = structuredClone(SCHEMA);
+      await el.updateComplete;
+      expect(submitButton(el).disabled).to.equal(true);
+    });
+
+    it("refuses duplicate tag keys", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const el = await render(provider);
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      (el as unknown as { tags: { key: string; value: string }[] }).tags = [
+        { key: "a", value: "1" },
+        { key: " a", value: "2" },
+      ];
+      await el.updateComplete;
+      submitButton(el).click();
+      await waitUntil(() => errorText(el).includes("Duplicate tag keys"));
+      expect(provider.submitted).to.have.length(0);
+    });
+
+    it("refuses engine parameters that aren't strings", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const el = await render(provider);
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      el.handleInputChange("workflowEngineParams", '{"cpus": 4}');
+      await el.updateComplete;
+      submitButton(el).click();
+      await waitUntil(() => errorText(el).includes("strings"));
+      expect(provider.submitted).to.have.length(0);
+    });
+
+    it("refuses to submit when service-info can't be loaded", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      provider.getServiceInfo = () => Promise.reject(new Error("offline"));
+      const el = await render(provider);
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      await waitUntil(() => errorText(el).includes("service-info"));
+      expect(submitButton(el).disabled).to.equal(true);
+    });
+
+    it("ignores service-info of a replaced provider", async () => {
+      const old = new FakeProvider({
+        CWL: { workflow_type_version: ["v1.2"] },
+      });
+      const pending = deferred<ServiceInfo>();
+      const answer = old.getServiceInfo();
+      old.getServiceInfo = () => pending.promise;
+      const el = await render(old);
+      el.provider = new FakeProvider(NFL_ONLY);
+      await el.updateComplete;
+      await waitUntil(() =>
+        root(el).querySelector("[data-workflow]")?.textContent?.includes("DSL2")
+      );
+      pending.resolve(await answer);
+      await pause(0);
+      await el.updateComplete;
+      expect(errorText(el)).to.not.contain("doesn't run NFL");
+      expect(root(el).querySelector("[data-workflow]")?.textContent).to.contain(
+        "DSL2"
+      );
+    });
+
+    it("prefers a language version that the service runs", async () => {
+      const el = await render(new FakeProvider(NFL_ONLY), {
+        trsToolVersion: { ...TRS, descriptorTypeVersions: ["DSL1", "DSL2"] },
+      });
+      expect(root(el).querySelector("[data-workflow]")?.textContent).to.contain(
+        "DSL2"
+      );
+    });
+
+    it("needs a language version", async () => {
+      const el = await render(new FakeProvider(NFL_ONLY), {
+        trsToolVersion: { ...TRS, descriptorTypeVersions: [] },
+      });
+      await waitUntil(() => errorText(el).includes("language version"));
+    });
+
+    it("falls back to the schema's primary descriptor path", async () => {
+      const { primaryDescriptorPath, ...withoutPath } = TRS;
+      const el = await render(new FakeProvider(NFL_ONLY), {
+        trsToolVersion: withoutPath,
+        ioSchema: {
+          ...SCHEMA,
+          "x-ga4gh-workflow": {
+            descriptor_type: "NFL",
+            primary_descriptor_path: "wf/run.nf",
+          },
+        },
+      });
+      expect(primaryDescriptorPath).to.equal("main.nf");
+      expect(root(el).querySelector("[data-workflow]")?.textContent).to.contain(
+        "/PLAIN_NFL/descriptor/wf/run.nf"
+      );
     });
 
     it("needs a TRS tool version", async () => {

@@ -151,6 +151,16 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
 
   private _provider: WesProvider | null = null;
 
+  // Counts service-info requests, so that the answer of a replaced
+  // provider can't overwrite the current one
+  private serviceInfoRequest = 0;
+
+  protected willUpdate(changedProperties: Map<PropertyKey, unknown>): void {
+    // The values of a replaced form must not reach the new workflow: the
+    // run can't be submitted until the form reports its state again
+    if (changedProperties.has("ioSchema")) this.ioChange = null;
+  }
+
   protected async firstUpdated(): Promise<void> {
     if (!this.baseUrl && !this.provider) {
       this.error =
@@ -212,11 +222,16 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   private async loadServiceInfo(): Promise<void> {
     if (!this._provider) return;
 
+    this.serviceInfoRequest += 1;
+    const request = this.serviceInfoRequest;
     this.loading = true;
     this.error = null;
+    this.serviceInfo = null;
 
     try {
-      this.serviceInfo = await this._provider.getServiceInfo();
+      const serviceInfo = await this._provider.getServiceInfo();
+      if (request !== this.serviceInfoRequest) return;
+      this.serviceInfo = serviceInfo;
       const workflowTypes = Object.keys(
         this.serviceInfo.workflow_type_versions
       );
@@ -247,11 +262,12 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         }
       }
     } catch (err) {
+      if (request !== this.serviceInfoRequest) return;
       this.error =
         err instanceof Error ? err.message : "Failed to load service info";
       console.error("Failed to load service info:", err);
     } finally {
-      this.loading = false;
+      if (request === this.serviceInfoRequest) this.loading = false;
     }
   }
 
@@ -269,6 +285,14 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
           "Schema mode needs the TRS tool version to run (trsToolVersion).",
       };
     }
+    if (!this.serviceInfo) {
+      // Without it, the workflow's type and version can't be checked
+      return {
+        error: this.loading
+          ? "Loading the workflow types that the service runs..."
+          : "The service's service-info couldn't be loaded, so it isn't known whether it runs this workflow.",
+      };
+    }
     let binding: EngineBinding;
     try {
       binding = getBinding(this.ioSchema);
@@ -278,7 +302,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     if (binding.descriptorTypeVersion === undefined) {
       const offered = trs.descriptorTypeVersions ?? [];
       const supported =
-        this.serviceInfo?.workflow_type_versions?.[binding.descriptorType]
+        this.serviceInfo.workflow_type_versions?.[binding.descriptorType]
           ?.workflow_type_version ?? [];
       const version =
         offered.find((candidate) => supported.includes(candidate)) ??
@@ -291,10 +315,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       }
       binding = { ...binding, descriptorTypeVersion: version };
     }
-    if (this.serviceInfo) {
-      const unsupported = unsupportedBy(this.serviceInfo, binding);
-      if (unsupported) return { error: unsupported };
-    }
+    const unsupported = unsupportedBy(this.serviceInfo, binding);
+    if (unsupported) return { error: unsupported };
     const block = (this.ioSchema as Record<string, unknown>)[
       "x-ga4gh-workflow"
     ] as Record<string, unknown>;
@@ -466,7 +488,11 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       return "Workflow engine parameters must be valid JSON";
     }
 
-    // Tags validation - check for duplicate keys
+    return this.validateTags();
+  }
+
+  /** Why the tags can't be submitted (duplicate keys), or `null`. */
+  private validateTags(): string | null {
     const tagKeys = this.tags
       .filter((tag) => tag.key.trim())
       .map((tag) => tag.key.trim());
@@ -476,7 +502,6 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     if (duplicateKeys.length > 0) {
       return `Duplicate tag keys found: ${duplicateKeys.join(", ")}`;
     }
-
     return null;
   }
 
@@ -496,10 +521,15 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       ) {
         return "Workflow engine parameters must be a JSON object";
       }
+      if (
+        Object.values(parameters).some((value) => typeof value !== "string")
+      ) {
+        return "Workflow engine parameters must be strings";
+      }
     } catch {
       return "Workflow engine parameters must be valid JSON";
     }
-    return null;
+    return this.validateTags();
   }
 
   /**
@@ -533,6 +563,9 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   }
 
   private async handleSubmit(): Promise<void> {
+    // One run per submission, also on a double click before the button
+    // is disabled
+    if (this.submitting) return;
     if (!this._provider) {
       this.error = "No provider available";
       return;
