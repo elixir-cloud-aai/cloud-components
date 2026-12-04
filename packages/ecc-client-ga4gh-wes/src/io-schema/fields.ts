@@ -603,17 +603,36 @@ export function describeInputs(document: Schema): Field[] {
  * defaults of its fields, and, given the document, for a union the default
  * of its first branch (the one a form shows first); `undefined` if none.
  */
-export function defaultOf(field: Field, document?: Schema): unknown {
+export function defaultOf(
+  field: Field,
+  document?: Schema,
+  unions: ReadonlySet<object> = new Set()
+): unknown {
   if ("default" in field.schema) return field.schema.default;
   if (field.control === "union" && document) {
-    // eslint-disable-next-line no-use-before-define
-    return defaultOf(describeBranch(document, field, 0), document);
+    // A first branch that leads back to the same union has no default
+    if (unions.has(field.ownSchema) || unions.size >= MAX_DEPTH)
+      return undefined;
+    return defaultOf(
+      // eslint-disable-next-line no-use-before-define
+      describeBranch(document, field, 0),
+      document,
+      new Set(unions).add(field.ownSchema)
+    );
   }
   if (field.control !== "group") return undefined;
   const value: Record<string, unknown> = {};
   for (const child of withoutSections(field.children)) {
     const childDefault = defaultOf(child, document);
-    if (childDefault !== undefined) value[child.name] = childDefault;
+    if (childDefault !== undefined) {
+      // Own properties, so that a property named __proto__ is kept
+      Object.defineProperty(value, child.name, {
+        value: childDefault,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
   return Object.keys(value).length > 0 ? value : undefined;
 }

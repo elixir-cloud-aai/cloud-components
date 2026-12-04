@@ -951,6 +951,34 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
       expect([bound("/m", "min"), bound("/m", "max")]).to.deep.equal([0.25, 1]);
       expect(bound("/x", "min")).to.be.above(0);
       expect(bound("/x", "max")).to.be.below(1);
+      const edge = await render(
+        ioSchema({
+          properties: {
+            same: {
+              type: "integer",
+              minimum: 0,
+              exclusiveMinimum: 0,
+              maximum: 5,
+              exclusiveMaximum: 5,
+              "x-ga4gh-ui-widget": "slider",
+            },
+            float: {
+              type: "number",
+              exclusiveMinimum: 4.3,
+              maximum: 5,
+              multipleOf: 0.1,
+              "x-ga4gh-ui-widget": "slider",
+            },
+          },
+        })
+      );
+      const edgeBound = (pointer: string, name: string) =>
+        Number(control(edge, pointer).getAttribute(name));
+      expect([
+        edgeBound("/same", "min"),
+        edgeBound("/same", "max"),
+      ]).to.deep.equal([1, 4]);
+      expect(edgeBound("/float", "min")).to.be.above(4.3);
     });
   });
 

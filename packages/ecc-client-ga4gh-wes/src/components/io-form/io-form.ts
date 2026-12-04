@@ -95,13 +95,24 @@ function sliderRange(field: Field): { min: number; max: number; step: string } {
   let min = Number.isFinite(low) ? low : 0;
   let max = Number.isFinite(high) ? high : 100;
   const nudge = unit ?? (max - min) / 1000;
-  if (lowEx !== undefined && lowEx === low && lowEx !== lowIn) {
-    min =
-      unit === undefined ? low + nudge : (Math.floor(low / unit) + 1) * unit;
+  // Rounded, so that steps like 0.1 don't drift (4.4, not 4.4000000000000004)
+  const at = (k: number) => Number((k * (unit as number)).toPrecision(12));
+  // An exclusive bound wins over an equal inclusive one
+  if (lowEx !== undefined && lowEx === low) {
+    if (unit === undefined) min = low + nudge;
+    else {
+      let k = Math.floor(low / unit) + 1;
+      while (at(k) <= low) k += 1;
+      min = at(k);
+    }
   }
-  if (highEx !== undefined && highEx === high && highEx !== highIn) {
-    max =
-      unit === undefined ? high - nudge : (Math.ceil(high / unit) - 1) * unit;
+  if (highEx !== undefined && highEx === high) {
+    if (unit === undefined) max = high - nudge;
+    else {
+      let k = Math.ceil(high / unit) - 1;
+      while (at(k) >= high) k -= 1;
+      max = at(k);
+    }
   }
   const step = unit === undefined ? "any" : String(unit);
   return { min, max, step };

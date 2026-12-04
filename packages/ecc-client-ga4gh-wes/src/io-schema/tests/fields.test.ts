@@ -458,4 +458,29 @@ describe("required inputs and union defaults", () => {
     expect(defaultOf(u)).to.equal(undefined);
     expect(defaultOf(own, document)).to.equal("x");
   });
+
+  it("stops at unions whose first branch refers to the union", () => {
+    const document = doc(
+      { properties: { u: { $ref: "#/$defs/u" } } },
+      { $defs: { u: { anyOf: [{ $ref: "#/$defs/u" }, { type: "string" }] } } }
+    );
+    const [u] = describeInputs(document);
+    expect(defaultOf(u, document)).to.equal(undefined);
+  });
+
+  it("keeps the default of a property named __proto__", () => {
+    const document = doc({
+      properties: {
+        g: {
+          type: "object",
+          properties: JSON.parse(
+            '{"__proto__": {"type": "string", "default": "x"}, "b": {"type": "integer", "default": 2}}'
+          ),
+        },
+      },
+    });
+    const value = defaultOf(describeInputs(document)[0], document);
+    expect(JSON.stringify(value)).to.equal('{"__proto__":"x","b":2}');
+    expect(Object.getPrototypeOf(value)).to.equal(Object.prototype);
+  });
 });
