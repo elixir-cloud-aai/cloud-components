@@ -2,7 +2,11 @@
 import { expect, fixture, html, oneEvent, waitUntil } from "@open-wc/testing";
 import "../index.js";
 import type { ECCClientGa4ghWesIoForm, IoFormChange } from "../io-form.js";
-import { PROFILE_ID } from "../../../io-schema/validator.js";
+import {
+  getIoSchemaValidator,
+  PROFILE_ID,
+  setIoSchemaValidator,
+} from "../../../io-schema/validator.js";
 import { EXAMPLES } from "../../../io-schema/tests/fixtures/examples.js";
 
 /** An IO schema with the given inputs object. */
@@ -270,17 +274,90 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
   });
 
   it("drops the result of a schema that was replaced", async () => {
-    const el = await fixture<ECCClientGa4ghWesIoForm>(
-      html`<ecc-client-ga4gh-wes-io-form></ecc-client-ga4gh-wes-io-form>`
-    );
-    el.schema = SCHEMA;
-    el.schema = ioSchema({ properties: { only: { type: "string" } } });
-    await ready(el);
-    await new Promise((resolve) => {
-      setTimeout(resolve, 100);
+    const original = getIoSchemaValidator();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    expect(root(el).querySelector('[data-pointer="/sample"]')).to.equal(null);
-    expect(root(el).querySelector('[data-pointer="/only"]')).to.not.equal(null);
+    setIoSchemaValidator({
+      check: async (document) => {
+        if (document === SCHEMA) await gate;
+        return original.check(document);
+      },
+    });
+    try {
+      const el = await fixture<ECCClientGa4ghWesIoForm>(
+        html`<ecc-client-ga4gh-wes-io-form
+          .schema=${SCHEMA}
+        ></ecc-client-ga4gh-wes-io-form>`
+      );
+      // The first check is pending when the schema is replaced
+      el.schema = ioSchema({ properties: { only: { type: "string" } } });
+      await ready(el);
+      release();
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
+      await el.updateComplete;
+      expect(root(el).querySelector('[data-pointer="/sample"]')).to.equal(null);
+      expect(root(el).querySelector('[data-pointer="/only"]')).to.not.equal(
+        null
+      );
+      // Validation follows the second schema, which requires nothing
+      const { valid, errors } = await change(el, "/only", { value: "x" });
+      expect(errors).to.deep.equal([]);
+      expect(valid).to.equal(true);
+    } finally {
+      setIoSchemaValidator(original);
+    }
+  });
+
+  it("reports a validator that fails instead of checking", async () => {
+    const original = getIoSchemaValidator();
+    setIoSchemaValidator({
+      check: async () => {
+        throw new Error("offline");
+      },
+    });
+    try {
+      const el = await render(SCHEMA);
+      const box = root(el).querySelector("[data-schema-errors]");
+      expect(box?.textContent).to.contain("offline");
+    } finally {
+      setIoSchemaValidator(original);
+    }
+  });
+
+  it("keeps an object list item whose field is cleared", async () => {
+    const el = await render(
+      ioSchema({
+        properties: {
+          rows: {
+            type: "array",
+            items: { type: "object", properties: { a: { type: "string" } } },
+          },
+        },
+      }),
+      { rows: [{ a: "x" }, { a: "y" }] }
+    );
+    const { values } = await change(el, "/rows/0/a", { value: "" });
+    expect(values.rows).to.deep.equal([{}, { a: "y" }]);
+    expect(
+      root(el).querySelectorAll('[data-list="/rows"] [data-item]').length
+    ).to.equal(2);
+  });
+
+  it("sets an input named __proto__", async () => {
+    const schema = ioSchema({
+      properties: JSON.parse('{"__proto__": {"type": "string"}}'),
+    });
+    const el = await render(schema);
+    const { values } = await change(el, "/__proto__", { value: "v" });
+    expect(Object.prototype.hasOwnProperty.call(values, "__proto__")).to.equal(
+      true
+    );
+    expect(Object.getPrototypeOf(values)).to.equal(Object.prototype);
+    expect(JSON.stringify(values)).to.equal('{"__proto__":"v"}');
   });
 
   it("shows a missing required input named like a built-in at the input", async () => {
@@ -374,6 +451,22 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
       expect(result.valid).to.equal(false);
       result = await change(el, "/union", { value: "~/x" });
       expect(result.valid).to.equal(false);
+    });
+
+    it("keeps the text of a file reference as entered", async () => {
+      const el = await render(
+        ioSchema({
+          properties: {
+            f: { type: "string", "x-ga4gh-file": { kind: "file" } },
+          },
+        })
+      );
+      const { values, valid, errors } = await change(el, "/f", {
+        value: " https://example.org/a.txt",
+      });
+      expect(values.f).to.equal(" https://example.org/a.txt");
+      expect(valid).to.equal(false);
+      expect(errors.map(({ pointer }) => pointer)).to.include("/f");
     });
 
     it("checks file references of union branches that aren't shown", async () => {
@@ -767,6 +860,59 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
       expect(detail.values.limit).to.equal(null);
       expect(detail.valid).to.equal(true);
       expect(root(el).querySelector('[data-null="/notes"]')).to.equal(null);
+    });
+
+    it("disables the controls of an input set to null", async () => {
+      const el = await render(
+        ioSchema({
+          properties: {
+            n: { type: ["number", "null"] },
+            t: { type: ["string", "null"] },
+            l: { type: ["array", "null"], items: { type: "string" } },
+          },
+        }),
+        { n: null, t: null, l: null }
+      );
+      expect(control(el, "/n").hasAttribute("disabled")).to.equal(true);
+      expect(control(el, "/t").hasAttribute("disabled")).to.equal(true);
+      const add = root(el).querySelector(
+        '[data-list="/l"] > [data-add]'
+      ) as HTMLButtonElement;
+      expect(add.disabled).to.equal(true);
+    });
+
+    it("keeps sliders inside exclusive bounds", async () => {
+      const el = await render(
+        ioSchema({
+          properties: {
+            i: {
+              type: "integer",
+              exclusiveMinimum: 0,
+              exclusiveMaximum: 10,
+              "x-ga4gh-ui-widget": "slider",
+            },
+            m: {
+              type: "number",
+              exclusiveMinimum: 0,
+              maximum: 1,
+              multipleOf: 0.25,
+              "x-ga4gh-ui-widget": "slider",
+            },
+            x: {
+              type: "number",
+              exclusiveMinimum: 0,
+              exclusiveMaximum: 1,
+              "x-ga4gh-ui-widget": "slider",
+            },
+          },
+        })
+      );
+      const bound = (pointer: string, name: string) =>
+        Number(control(el, pointer).getAttribute(name));
+      expect([bound("/i", "min"), bound("/i", "max")]).to.deep.equal([1, 9]);
+      expect([bound("/m", "min"), bound("/m", "max")]).to.deep.equal([0.25, 1]);
+      expect(bound("/x", "min")).to.be.above(0);
+      expect(bound("/x", "max")).to.be.below(1);
     });
   });
 

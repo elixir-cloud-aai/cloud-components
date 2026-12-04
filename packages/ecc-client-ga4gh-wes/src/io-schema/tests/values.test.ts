@@ -46,13 +46,34 @@ describe("setAt", () => {
     });
   });
 
-  it("ignores prototype keys", () => {
+  it("sets inputs named __proto__ as own properties", () => {
     const result = setAt({}, ["__proto__", "polluted"], 1) as Record<
       string,
       unknown
     >;
     expect(({} as Record<string, unknown>).polluted).to.equal(undefined);
     expect(Object.getPrototypeOf(result)).to.equal(Object.prototype);
+    expect(Object.prototype.hasOwnProperty.call(result, "__proto__")).to.equal(
+      true
+    );
+    expect(getAt(result, ["__proto__", "polluted"])).to.equal(1);
+    expect(JSON.parse(JSON.stringify(result))).to.deep.equal(
+      JSON.parse('{"__proto__": {"polluted": 1}}')
+    );
+    const cleared = setAt(result, ["__proto__", "polluted"], undefined);
+    expect(Object.keys(cleared as object)).to.deep.equal([]);
+  });
+
+  it("keeps a list item whose last value is cleared, empty", () => {
+    expect(
+      setAt({ rows: [{ a: 1 }, { a: 2 }] }, ["rows", 0, "a"], undefined)
+    ).to.deep.equal({ rows: [{}, { a: 2 }] });
+    expect(
+      setAt({ rows: [{ o: { a: 1 } }] }, ["rows", 0, "o", "a"], undefined)
+    ).to.deep.equal({ rows: [{}] });
+    expect(setAt({ rows: [[1]] }, ["rows", 0, 0], undefined)).to.deep.equal({
+      rows: [[]],
+    });
   });
 });
 
