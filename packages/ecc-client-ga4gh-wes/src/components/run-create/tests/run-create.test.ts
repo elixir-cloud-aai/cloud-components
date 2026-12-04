@@ -262,7 +262,7 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
       const failed = oneEvent(el, "ecc-run-create-failed");
       submitButton(el).click();
       const event = await failed;
-      expect(event.detail.error).to.be.a("string");
+      expect(event.detail.error).to.contain("commit SHA");
       expect(provider.submitted).to.have.length(0);
     });
 
@@ -331,7 +331,11 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
       const el = await render(new FakeProvider(NFL_ONLY));
       await enter(el, { reads: "drs://drs.example.org/1" });
       expect(submitButton(el).disabled).to.equal(false);
-      el.ioSchema = structuredClone(SCHEMA);
+      // A form without required inputs: the button would stay on with the
+      // old values if they weren't dropped
+      const optional = structuredClone(SCHEMA);
+      optional.properties.inputs.required = [];
+      el.ioSchema = optional;
       await el.updateComplete;
       expect(submitButton(el).disabled).to.equal(true);
     });
@@ -409,9 +413,8 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
     });
 
     it("falls back to the schema's primary descriptor path", async () => {
-      const { primaryDescriptorPath, ...withoutPath } = TRS;
       const el = await render(new FakeProvider(NFL_ONLY), {
-        trsToolVersion: withoutPath,
+        trsToolVersion: { ...TRS, primaryDescriptorPath: undefined },
         ioSchema: {
           ...SCHEMA,
           "x-ga4gh-workflow": {
@@ -420,7 +423,6 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
           },
         },
       });
-      expect(primaryDescriptorPath).to.equal("main.nf");
       expect(root(el).querySelector("[data-workflow]")?.textContent).to.contain(
         "/PLAIN_NFL/descriptor/wf/run.nf"
       );

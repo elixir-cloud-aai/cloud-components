@@ -19,6 +19,7 @@ import {
 import type { EngineBinding } from "../../io-schema/bindings.js";
 import type { EngineProfile } from "../../io-schema/engine-profiles.js";
 import { trsDescriptorUrl } from "../../io-schema/trs.js";
+import type { TrsToolVersionRef } from "../../io-schema/trs.js";
 import { DEFAULT_ALLOWED_SCHEMES } from "../../io-schema/files.js";
 import type { IoFormChange } from "../io-form/io-form.js";
 import "@elixir-cloud/design/components/button/index.js";
@@ -30,32 +31,7 @@ import "@elixir-cloud/design/components/separator/index.js";
 import "@elixir-cloud/design/components/collapsible/index.js";
 import "@elixir-cloud/design/components/code/index.js";
 
-/**
- * The TRS tool version that a run in schema mode runs: where the workflow
- * URL and, if the IO schema has none, the descriptor type version come
- * from.
- */
-export interface TrsToolVersionRef {
-  /** Base URL of the TRS API, e.g. `https://trs.example.org/ga4gh/trs/v2` */
-  trsUrl: string;
-  /** `Tool.id` */
-  toolId: string;
-  /** `ToolVersion.id` */
-  versionId: string;
-  /**
-   * Path of the primary descriptor as TRS lists it (see
-   * `findPrimaryDescriptorPath`); else `primary_descriptor_path` of the
-   * schema's `x-ga4gh-workflow`; without either, the URL has no path
-   */
-  primaryDescriptorPath?: string | null;
-  /** `descriptor_type_version` values of the tool version for the type */
-  descriptorTypeVersions?: string[];
-  /**
-   * URL of the primary descriptor at its source (the TRS descriptor's
-   * `url`), for engine profiles that fetch from there
-   */
-  primaryDescriptorUrl?: string;
-}
+export type { TrsToolVersionRef };
 
 /**
  * @summary Component for submitting workflow runs to a WES service
@@ -77,8 +53,10 @@ export interface TrsToolVersionRef {
  * @property {string[]} allowedSchemes - URI schemes that file references
  *   may have in schema mode; default `drs https`.
  *
- * @fires ecc-run-submitted - Fired when a workflow run is successfully submitted
- * @fires ecc-run-create-failed - Fired when run creation fails
+ * @fires ecc-run-submitted - Fired when a workflow run is successfully
+ *   submitted; detail `{ runId: string, request: RunRequest }`
+ * @fires ecc-run-create-failed - Fired when run creation fails; detail
+ *   `{ error: string }`
  */
 export class ECCClientGa4ghWesRunCreate extends LitElement {
   static styles = [

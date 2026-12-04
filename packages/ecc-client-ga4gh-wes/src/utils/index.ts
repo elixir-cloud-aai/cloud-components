@@ -45,9 +45,8 @@ export {
   findSchemaFile,
   trsDescriptorUrl,
 } from "../io-schema/trs.js";
-export type { SchemaFile } from "../io-schema/trs.js";
+export type { SchemaFile, TrsToolVersionRef } from "../io-schema/trs.js";
 export { conquestEngineProfile } from "../io-schema/engine-profiles.js";
-export type { TrsToolVersionRef } from "../components/run-create/run-create.js";
 export type {
   EngineProfile,
   EngineProfileContext,
