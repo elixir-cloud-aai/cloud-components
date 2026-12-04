@@ -578,17 +578,29 @@ class Translator {
     return value;
   }
 
-  /** `x-ga4gh-parameter.name` of the first schema that has one, or `key`. */
+  /**
+   * The `x-ga4gh-parameter.name` of the schemas that apply to an input, or
+   * `key`; schemas that name different parameters are an error.
+   */
   private static nameOf(scopes: Scope[], key: string): string {
+    const names = new Set<string>();
     for (const { schema } of scopes) {
-      const parameter = (schema as Record<string, unknown>)[
-        "x-ga4gh-parameter"
-      ];
+      const parameter = isObject(schema)
+        ? schema["x-ga4gh-parameter"]
+        : undefined;
       if (isObject(parameter) && typeof parameter.name === "string") {
-        return parameter.name;
+        names.add(parameter.name);
       }
     }
-    return key;
+    if (names.size > 1) {
+      throw new TranslationError(
+        `The schemas of this input name different engine parameters: ${[
+          ...names,
+        ].join(", ")}.`,
+        [key]
+      );
+    }
+    return names.size === 1 ? [...names][0] : key;
   }
 
   /** Qualifies an engine name as the descriptor type requires. */
@@ -603,7 +615,7 @@ function allowList(schemes: readonly string[]): readonly string[] {
     FORBIDDEN_SCHEMES.includes(scheme.toLowerCase())
   );
   if (forbidden.length > 0) {
-    throw new Error(
+    throw new TranslationError(
       `The allow-list names forbidden schemes: ${forbidden.join(", ")}.`
     );
   }
