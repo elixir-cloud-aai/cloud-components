@@ -278,14 +278,15 @@ class Translator {
       "inputs",
     ]);
     const inputs = this.expand([inputsScope], values);
-    const params: Record<string, unknown> = {};
+    const params: [string, unknown][] = [];
+    const names = new Set<string>();
     for (const [key, value] of Object.entries(values)) {
       const scopes = this.expand(
         this.children(inputs, key, value, values),
         value
       );
       const name = this.qualify(Translator.nameOf(scopes, key));
-      if (has(params, name)) {
+      if (names.has(name)) {
         throw new TranslationError(
           `Two inputs bind to the engine parameter '${name}'.`,
           [key]
@@ -300,9 +301,11 @@ class Translator {
       if (this.type === "CWL" && directive([key, name]) !== undefined) {
         throw new TranslationError(CWL_DIRECTIVE, [key]);
       }
-      params[name] = this.value(scopes, value, [key]);
+      names.add(name);
+      params.push([name, this.value(scopes, value, [key])]);
     }
-    return params;
+    // Entries, not assignments: a key `__proto__` stays a key
+    return Object.fromEntries(params);
   }
 
   /** Enters a subschema by keyword (and key or index). */
@@ -347,6 +350,17 @@ class Translator {
     const [uri] = ref.split("#");
     const pointer = fragmentPointer(ref);
     if ((uri === "" || uri === id) && ref.includes("#") && pointer !== null) {
+      // A target in an embedded resource (or the resource itself) resolves
+      // its own references against its `$id`, not the document: fail closed
+      const segments = parsePointer(pointer);
+      for (let i = 1; i <= segments.length; i += 1) {
+        const along = valueAt(this.document, toPointer(segments.slice(0, i)));
+        if (isObject(along) && typeof along.$id === "string") {
+          throw new TranslationError(
+            `The schema references '${ref}', inside an embedded $id resource, which the translation doesn't support.`
+          );
+        }
+      }
       const schema = valueAt(this.document, pointer);
       if (schema !== undefined) return { schema, pointer };
     }

@@ -65,7 +65,12 @@ function parseGitHubFile(url: string): GitHubFile {
     );
   }
   const [, owner, repo, revision, path] = match;
-  if (!NAME.test(owner) || !NAME.test(repo)) {
+  const repository = repo.replace(/\.git$/, "");
+  if (
+    !NAME.test(owner) ||
+    !NAME.test(repository) ||
+    [owner, repository].some((name) => /^\.+$/.test(name))
+  ) {
     throw new Error("The GitHub owner or repository name isn't valid.");
   }
   if (!SHA.test(revision)) {
@@ -75,6 +80,9 @@ function parseGitHubFile(url: string): GitHubFile {
   }
   if (
     path.includes("%") ||
+    // eslint-disable-next-line no-control-regex
+    /[\u0000-\u001F\u007F\\]/.test(path) ||
+    path.split("/").some((segment) => segment.startsWith("-")) ||
     path.split("/").some((segment) => ["", ".", ".."].includes(segment))
   ) {
     throw new Error(
@@ -82,7 +90,7 @@ function parseGitHubFile(url: string): GitHubFile {
     );
   }
   return {
-    repository: `https://github.com/${owner}/${repo.replace(/\.git$/, "")}`,
+    repository: `https://github.com/${owner}/${repository}`,
     revision,
     path,
   };

@@ -262,6 +262,41 @@ describe("toWorkflowParams", () => {
     expect(error).to.be.instanceOf(TranslationError);
   });
 
+  it("rejects references to embedded resources", async () => {
+    // The embedded resource's own `#/$defs/f` is a file reference; the
+    // root's `#/$defs/f` isn't: following the root would skip the checks
+    const schema = ioSchema(
+      { properties: { a: { $ref: "#/$defs/emb" } } },
+      { descriptor_type: "CWL", descriptor_type_version: "v1.2" },
+      {
+        $defs: {
+          emb: {
+            $id: "https://example.org/emb.json",
+            $ref: "#/$defs/f",
+            $defs: {
+              f: { type: "string", "x-ga4gh-file": { kind: "file" } },
+            },
+          },
+          f: { type: "string" },
+        },
+      }
+    );
+    const error = await rejection(
+      toWorkflowParams(schema, { a: "../../etc/passwd" })
+    );
+    expect(error).to.be.instanceOf(TranslationError);
+  });
+
+  it("keeps a member named __proto__ as a key", async () => {
+    const schema = ioSchema({});
+    const params = await toWorkflowParams(
+      schema,
+      JSON.parse('{"__proto__": {"x": 1}}')
+    );
+    expect(Object.keys(params)).to.deep.equal(["__proto__"]);
+    expect(Object.getPrototypeOf(params)).to.equal(Object.prototype);
+  });
+
   it("rejects a forbidden scheme on the allow-list", async () => {
     const schema = ioSchema({});
     const error = await rejection(

@@ -234,6 +234,22 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
       expect(provider.submitted).to.have.length(0);
     });
 
+    it("refuses engine parameters that aren't an object", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const el = await render(provider, {
+        engineProfile: conquestEngineProfile,
+      });
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      el.handleInputChange("workflowEngineParams", '"abc"');
+      await el.updateComplete;
+      submitButton(el).click();
+      await waitUntil(() => root(el).querySelector(".error-message"));
+      expect(root(el).querySelector(".error-message")?.textContent).to.contain(
+        "JSON object"
+      );
+      expect(provider.submitted).to.have.length(0);
+    });
+
     it("needs a TRS tool version", async () => {
       const el = await fixture<ECCClientGa4ghWesRunCreate>(
         html`<ecc-client-ga4gh-wes-run-create

@@ -30,7 +30,6 @@ export type { DescriptionFormat } from "../io-schema/descriptions.js";
 export { PROFILE_COMMIT, PROFILE_VERSION } from "../io-schema/profile.js";
 export {
   buildRunRequest,
-  DESCRIPTOR_TYPES,
   getBinding,
   toWorkflowParams,
   TranslationError,
@@ -44,7 +43,6 @@ export type {
 export {
   findPrimaryDescriptorPath,
   findSchemaFile,
-  normalisePath,
   trsDescriptorUrl,
 } from "../io-schema/trs.js";
 export type { SchemaFile } from "../io-schema/trs.js";

@@ -178,7 +178,11 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       // Loaded on demand, not imported statically: a static import makes
       // the docs app's server-side prerendering of the I/O form page fail
       // (Lit SSR, "this._$EM is not a function")
-      import("../io-form/index.js");
+      import("../io-form/index.js").catch((err) => {
+        this.error = `The input form couldn't be loaded: ${
+          err instanceof Error ? err.message : String(err)
+        }`;
+      });
     }
     if (changedProperties.has("baseUrl") && this.baseUrl && !this.provider) {
       this._provider = new RestWesProvider(this.baseUrl);
@@ -484,7 +488,14 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       return "Some inputs are missing or not valid.";
     }
     try {
-      JSON.parse(this.formData.workflowEngineParams);
+      const parameters = JSON.parse(this.formData.workflowEngineParams);
+      if (
+        typeof parameters !== "object" ||
+        parameters === null ||
+        Array.isArray(parameters)
+      ) {
+        return "Workflow engine parameters must be a JSON object";
+      }
     } catch {
       return "Workflow engine parameters must be valid JSON";
     }
@@ -549,23 +560,21 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       }
 
       const engineParameters = JSON.parse(this.formData.workflowEngineParams);
-      const runRequest: RunRequest = this.ioSchema
-        ? {
-            ...(await this.buildSchemaRequest(engineParameters)),
-            tags: Object.keys(tagsObject).length > 0 ? tagsObject : undefined,
-            workflow_attachment:
-              this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
-          }
+      const base: RunRequest = this.ioSchema
+        ? await this.buildSchemaRequest(engineParameters)
         : {
             workflow_url: this.formData.workflowUrl.trim(),
             workflow_type: this.formData.workflowType,
             workflow_type_version: this.formData.workflowTypeVersion,
             workflow_params: JSON.parse(this.formData.workflowParams),
             workflow_engine_parameters: engineParameters,
-            tags: Object.keys(tagsObject).length > 0 ? tagsObject : undefined,
-            workflow_attachment:
-              this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
           };
+      const runRequest: RunRequest = {
+        ...base,
+        tags: Object.keys(tagsObject).length > 0 ? tagsObject : undefined,
+        workflow_attachment:
+          this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
+      };
 
       const result = await this._provider.runWorkflow(runRequest);
 

@@ -2,6 +2,7 @@
 import { expect } from "@open-wc/testing";
 import {
   checkIoSchema,
+  decidingLocations,
   getIoSchemaValidator,
   IoSchemaValidator,
   setIoSchemaValidator,
@@ -355,5 +356,56 @@ describe("setIoSchemaValidator", () => {
       setIoSchemaValidator(original);
     }
     expect((await checkIoSchema(SAMPLES)).valid).to.equal(true);
+  });
+});
+
+describe("decidingLocations and validateAt", () => {
+  const DOCUMENT = ioSchema(
+    {
+      properties: {
+        n: { anyOf: [{ type: "integer" }, { type: "string" }] },
+        list: { type: "array", contains: { const: 1 } },
+        rec: {
+          type: "object",
+          if: { required: ["a"] },
+          then: { oneOf: [{ required: ["b"] }, { required: ["c"] }] },
+        },
+        embedded: {
+          $id: "https://example.org/embedded",
+          anyOf: [{ type: "integer" }, { type: "string" }],
+        },
+      },
+    },
+    { $defs: { d: { anyOf: [{ type: "null" }, { type: "boolean" }] } } }
+  );
+
+  it("lists the branches, if and contains, outside embedded resources", () => {
+    expect(decidingLocations(DOCUMENT)).to.have.members([
+      "/properties/inputs/properties/n/anyOf/0",
+      "/properties/inputs/properties/n/anyOf/1",
+      "/properties/inputs/properties/list/contains",
+      "/properties/inputs/properties/rec/if",
+      "/properties/inputs/properties/rec/then/oneOf/0",
+      "/properties/inputs/properties/rec/then/oneOf/1",
+      "/$defs/d/anyOf/0",
+      "/$defs/d/anyOf/1",
+    ]);
+  });
+
+  it("validates at those locations and throws elsewhere", async () => {
+    const result = await checkIoSchema(DOCUMENT);
+    if (!result.valid) throw new Error(JSON.stringify(result.errors));
+    const validateAt = result.validateAt!;
+    expect(validateAt("/properties/inputs/properties/n/anyOf/0", 3)).to.equal(
+      true
+    );
+    expect(validateAt("/properties/inputs/properties/n/anyOf/0", "x")).to.equal(
+      false
+    );
+    expect(validateAt("/$defs/d/anyOf/1", true)).to.equal(true);
+    expect(() => validateAt("/properties/inputs", {})).to.throw();
+    expect(() =>
+      validateAt("/properties/inputs/properties/embedded/anyOf/0", 1)
+    ).to.throw();
   });
 });

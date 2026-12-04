@@ -77,9 +77,9 @@ This example shows the basic form for creating a new workflow run.
 
 ### Schema mode
 
-With an IO schema and the TRS tool version to run, the form shows the workflow's inputs ([`ecc-client-ga4gh-wes-io-form`](./io-form)) instead of the raw fields, and the workflow that will run: its type and language version (from the schema's `x-ga4gh-workflow`, else the first version of the TRS tool version that the service runs) and the workflow URL (the plain primary descriptor in TRS). It says when the WES service doesn't run the workflow's type or version (from its `service-info`), and submits only valid values.
+With an IO schema and the TRS tool version to run, the form shows the workflow's inputs ([`ecc-client-ga4gh-wes-io-form`](./io-form)) instead of the raw fields, and the workflow that will run: its type and language version (from the schema's `x-ga4gh-workflow`, else the first version of the TRS tool version that the service runs, else the first version of the TRS tool version) and the workflow URL (the plain primary descriptor in TRS). It says when the WES service doesn't run the workflow's type or version (from its `service-info`), and submits only valid values.
 
-On submit, the values are translated into `workflow_params` by the profile's engine binding for the descriptor type (`NFL`, `SMK`, `WDL`, `CWL`); values that the binding refuses (e.g. a file reference with a scheme that isn't allowed) are shown with their location. The engine parameters, tags and attachments of the advanced section are added. An `engineProfile` then adapts the request to a particular WES server.
+On submit, the values are translated into `workflow_params` by the profile's engine binding for the descriptor type (`NFL`, `SMK`, `WDL`, `CWL`); values that the binding refuses (e.g. a file reference with a scheme that isn't allowed) are shown as `<JSON Pointer>: <message>`, and `ecc-run-create-failed` is fired with that text. The engine parameters, tags and attachments of the advanced section are added. An `engineProfile` then adapts the request to a particular WES server.
 
 This preview uses a provider that submits nothing and shows the request instead:
 
@@ -131,7 +131,7 @@ Some WES servers need more than the profile's binding gives. An engine profile (
 | `ioSchema`       | `object`            | `undefined`        | An IO schema (GA4GH IO Schema Profile 0.3.0); switches to schema mode |
 | `trsToolVersion` | `TrsToolVersionRef` | `undefined`        | The TRS tool version to run in schema mode: `trsUrl`, `toolId`, `versionId`, and optionally `primaryDescriptorPath` (as TRS lists it; else the schema's `primary_descriptor_path`), `descriptorTypeVersions` (of the tool version) and `primaryDescriptorUrl` (for engine profiles) |
 | `engineProfile`  | `EngineProfile`     | `undefined`        | Adapts the built request to a WES server, e.g. `conquestEngineProfile` |
-| `allowedSchemes` | `string[]`          | `['drs', 'https']` | URI schemes that file references may have in schema mode |
+| `allowedSchemes` | `string[]`          | `['drs', 'https']` | URI schemes that file references may have in schema mode, in the I/O form and in the built request |
 
 ## Events
 
