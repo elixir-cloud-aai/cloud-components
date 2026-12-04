@@ -895,6 +895,30 @@ describe("ecc-client-ga4gh-wes-io-form", () => {
       expect(add.disabled).to.equal(true);
     });
 
+    it("starts a new number list item empty and editable", async () => {
+      const el = await render(
+        ioSchema({
+          properties: { n: { type: "array", items: { type: "number" } } },
+        })
+      );
+      const event = oneEvent(el, "ecc-io-form-changed");
+      (
+        root(el).querySelector(
+          '[data-list="/n"] > [data-add]'
+        ) as HTMLButtonElement
+      ).click();
+      const { detail } = await event;
+      await el.updateComplete;
+      // Not a number yet, so the form is invalid until it is filled
+      expect(detail.valid).to.equal(false);
+      const item = control(el, "/n/0") as HTMLElement & { value: string };
+      expect(item.hasAttribute("disabled")).to.equal(false);
+      expect(item.value).to.equal("");
+      const { values, valid } = await change(el, "/n/0", { value: "2.5" });
+      expect(values.n).to.deep.equal([2.5]);
+      expect(valid).to.equal(true);
+    });
+
     it("keeps sliders inside exclusive bounds", async () => {
       const el = await render(
         ioSchema({

@@ -803,7 +803,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             data-pointer=${field.pointer}
             .checked=${value === true}
             ?invalid=${invalid}
-            ?disabled=${value === null}
+            ?disabled=${field.nullable && value === null}
             @ecc-input-changed=${(e: CustomEvent) =>
               this.setValue(field, Boolean(e.detail.checked))}
           ></ecc-utils-design-checkbox>
@@ -822,9 +822,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           type="text"
           inputmode=${field.type === "integer" ? "numeric" : "decimal"}
           .label=${field.title}
-          .value=${raw ?? (value === undefined ? "" : String(value))}
+          .value=${raw ??
+          (value === undefined || value === null ? "" : String(value))}
           ?invalid=${invalid}
-          ?disabled=${value === null}
+          ?disabled=${field.nullable && value === null}
           @ecc-input-changed=${(e: CustomEvent) => {
             const text = String(e.detail.value);
             this.setRaw(field, text);
@@ -839,7 +840,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           String(value ?? ""),
           invalid,
           (text) => (text === "" ? undefined : text),
-          value === null
+          field.nullable && value === null
         );
       case "time":
         return this.renderInput(
@@ -849,7 +850,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           typeof value === "string" ? toTimeInput(value) : "",
           invalid,
           (text) => fromTimeInput(text, new Date()),
-          value === null
+          field.nullable && value === null
         );
       case "datetime":
         return this.renderInput(
@@ -859,7 +860,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           typeof value === "string" ? toDateTimeInput(value) : "",
           invalid,
           fromDateTimeInput,
-          value === null
+          field.nullable && value === null
         );
       case "json":
         return this.renderJson(field, id, value, raw, invalid);
@@ -878,7 +879,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           .label=${field.title}
           .value=${textOf(value)}
           ?invalid=${invalid}
-          ?disabled=${value === null}
+          ?disabled=${field.nullable && value === null}
           @ecc-input-changed=${(e: CustomEvent) => {
             const text = String(e.detail.value);
             this.setValue(field, text === "" ? undefined : text);
@@ -902,7 +903,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             .label=${field.title}
             .value=${typeof value === "string" ? value : "#000000"}
             ?invalid=${invalid}
-            ?disabled=${value === null}
+            ?disabled=${field.nullable && value === null}
             @ecc-input-changed=${(e: CustomEvent) =>
               this.setValue(field, String(e.detail.value).toLowerCase())}
           ></ecc-utils-design-input>
@@ -920,7 +921,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           .value=${raw ??
           (Array.isArray(value) ? value.map((v) => String(v)).join("\n") : "")}
           ?invalid=${invalid}
-          ?disabled=${value === null}
+          ?disabled=${field.nullable && value === null}
           @ecc-input-changed=${(e: CustomEvent) => {
             const text = String(e.detail.value);
             this.setRaw(field, text);
@@ -939,7 +940,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           textOf(value),
           invalid,
           (text) => (text === "" ? undefined : text),
-          value === null
+          field.nullable && value === null
         );
     }
   }
@@ -992,7 +993,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       placeholder=${placeholder}
       .value=${textOf(value)}
       ?invalid=${invalid}
-      ?disabled=${value === null}
+      ?disabled=${field.nullable && value === null}
       @ecc-input-changed=${(e: CustomEvent) => {
         // Kept as entered, so that the checks refuse surrounding spaces
         const text = String(e.detail.value);
@@ -1016,7 +1017,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             class="mt-6 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
             aria-label=${`Remove ${item.title} of ${field.title}`}
             data-remove
-            ?disabled=${!canRemove || list === null}
+            ?disabled=${!canRemove || (field.nullable && list === null)}
             @click=${() => this.removeItem(field, list, i)}
           >
             Remove
@@ -1028,7 +1029,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         class="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted disabled:opacity-50"
         data-add
         aria-label=${`Add an item to ${field.title}`}
-        ?disabled=${!canAdd || list === null}
+        ?disabled=${!canAdd || (field.nullable && list === null)}
         @click=${() => {
           const current = Array.isArray(list) ? list : [];
           const item = describeItem(this.document, field, current.length);
@@ -1099,7 +1100,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         .label=${field.title}
         .value=${typeof value === "number" ? String(value) : String(min)}
         ?invalid=${invalid}
-        ?disabled=${value === null}
+        ?disabled=${field.nullable && value === null}
         @ecc-input-changed=${(e: CustomEvent) =>
           this.setValue(field, parseNumber(String(e.detail.value)))}
       ></ecc-utils-design-input>
@@ -1130,7 +1131,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       data-pointer=${field.pointer}
       .value=${chosen}
       ?invalid=${invalid}
-      ?disabled=${value === null}
+      ?disabled=${field.nullable && value === null}
       @ecc-input-changed=${(e: CustomEvent) => {
         const indexes = (e.detail.value as string[]).map(Number);
         const values = choices.filter((_, i) => indexes.includes(i));
@@ -1165,7 +1166,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         textOf(value),
         invalid,
         (text) => (text === "" ? undefined : text),
-        value === null
+        field.nullable && value === null
       )}
       <div
         class="flex flex-wrap gap-1"
@@ -1178,7 +1179,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             html`<button
               type="button"
               class="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
-              ?disabled=${value === null}
+              ?disabled=${field.nullable && value === null}
               @click=${() => this.setValue(field, example)}
             >
               ${example}
@@ -1249,7 +1250,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       .value=${raw ??
       (value === undefined ? "" : JSON.stringify(value, null, 2))}
       ?invalid=${invalid}
-      ?disabled=${value === null}
+      ?disabled=${field.nullable && value === null}
       @ecc-input-changed=${(e: CustomEvent) => {
         const text = String(e.detail.value);
         this.setRaw(field, text);
