@@ -52,9 +52,28 @@ export type InputsValidator = (values: unknown) => {
   errors: ValidationError[];
 };
 
+/**
+ * Whether a value is valid against a subschema of a checked IO schema,
+ * named by its JSON Pointer in the document. It covers the subschemas whose
+ * validity decides which schemas apply to a value: the branches of `anyOf`
+ * and `oneOf`, `if` and `contains`, outside embedded `$id` resources. It
+ * throws for any other location.
+ */
+export type SubschemaValidator = (pointer: string, value: unknown) => boolean;
+
 /** The result of checking an IO schema. */
 export type IoSchemaCheck =
-  | { valid: true; errors: []; validateInputs: InputsValidator }
+  | {
+      valid: true;
+      errors: [];
+      validateInputs: InputsValidator;
+      /**
+       * Validity at the subschemas that decide which schemas apply, for the
+       * request builder (`buildRunRequest`); a validator without it can't
+       * be used to build run requests
+       */
+      validateAt?: SubschemaValidator;
+    }
   | { valid: false; errors: ValidationError[] };
 
 /** A validator of IO schemas and their input values. */
