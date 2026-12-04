@@ -108,6 +108,12 @@ function resolveUri(reference: string, base: string): string {
 }
 
 /**
+ * Keywords whose value is a schema that validation doesn't evaluate
+ * (annotations): compiled on their own, so that their refs must resolve too
+ */
+const ANNOTATION_SCHEMA_KEYWORDS = ["contentSchema", "x-ga4gh-tabular-schema"];
+
+/**
  * A copy of an IO schema to register for validating values: `$schema`
  * names Draft 2020-12 instead of the profile in the root and in embedded
  * resources, as "Dialect and validation of values" allows. Only schemas are
@@ -138,7 +144,9 @@ function forValues(
       }
       embedded.set(inner, toPointer(path));
     }
-    for (const keyword of SCHEMA_KEYWORDS) {
+    // Annotation schemas too, so that the copy owns them (see
+    // `anchorLocations`) and their embedded resources are known
+    for (const keyword of [...SCHEMA_KEYWORDS, ...ANNOTATION_SCHEMA_KEYWORDS]) {
       if (keyword in copy)
         copy[keyword] = rewrite(copy[keyword], [...path, keyword], inner);
     }
@@ -258,12 +266,6 @@ const unusable = (error: unknown): IoSchemaCheck => ({
   ],
 });
 
-/**
- * Keywords whose value is a schema that validation doesn't evaluate
- * (annotations): compiled on their own, so that their refs must resolve too
- */
-const ANNOTATION_SCHEMA_KEYWORDS = ["contentSchema", "x-ga4gh-tabular-schema"];
-
 /** Locations to compile besides `inputs`, so that all their refs resolve */
 function otherLocations(document: Record<string, unknown>): string[] {
   const locations: string[] = [];
@@ -374,22 +376,55 @@ function anchorLocations(
   base: string,
   embedded: Map<string, string>
 ): (pointer: string) => string {
-  const inEmbedded = (pointer: string) =>
-    [...embedded.values()].some(
-      (root) => pointer === root || pointer.startsWith(`${root}/`)
-    );
+  // The innermost embedded resource that a location is in, if any
+  const resourceOf = (pointer: string): [string, string] | undefined => {
+    let found: [string, string] | undefined;
+    for (const [uri, root] of embedded) {
+      if (
+        (pointer === root || pointer.startsWith(`${root}/`)) &&
+        (!found || root.length > found[1].length)
+      ) {
+        found = [uri, root];
+      }
+    }
+    return found;
+  };
+  const inEmbedded = (pointer: string) => resourceOf(pointer) !== undefined;
   const used = new Set<string>();
-  walkSchemas(copy, (node) => {
-    if (typeof node.$anchor === "string") used.add(node.$anchor);
-  });
+  walkSchemas(
+    copy,
+    (node) => {
+      if (typeof node.$anchor === "string") used.add(node.$anchor);
+    },
+    [],
+    true
+  );
   let count = 0;
   const uriFor = (pointer: string): string => {
+    const resource = resourceOf(pointer);
+    if (resource) {
+      // hyperjump reaches an embedded resource only through a reference
+      // from the registered document (not by a pointer across its
+      // boundary, nor by its own URI): a generated `$defs` entry of the
+      // copy refers to the location
+      const [uri, root] = resource;
+      const inner = pointer.slice(root.length);
+      const defs = isObject(copy.$defs) ? copy.$defs : {};
+      // eslint-disable-next-line no-param-reassign
+      copy.$defs = defs;
+      let name: string;
+      do {
+        count += 1;
+        name = `ecc-location-${count}`;
+      } while (name in defs || used.has(name));
+      defs[name] = { $ref: inner === "" ? uri : `${uri}${fragment(inner)}` };
+      return `${base}${fragment(`/$defs/${name}`)}`;
+    }
     const byPointer = `${base}${fragment(pointer)}`;
     const node = valueAt(copy, pointer);
     // Only schemas of the root resource that the copy owns get an anchor
     if (
       !misread(fragment(pointer)) ||
-      inEmbedded(pointer) ||
       !isObject(node) ||
       node === valueAt(document, pointer)
     ) {
@@ -406,21 +441,26 @@ function anchorLocations(
     }
     return `${base}#${node.$anchor as string}`;
   };
-  walkSchemas(copy, (node, at) => {
-    const ref = node.$ref;
-    if (
-      typeof ref !== "string" ||
-      !ref.startsWith("#") ||
-      !misread(ref) ||
-      inEmbedded(toPointer(at))
-    ) {
-      return;
-    }
-    const target = uriFor(fragmentPointer(ref) as string);
-    // The copy's own schema objects (from `forValues`), not the document's
-    // eslint-disable-next-line no-param-reassign
-    if (!target.startsWith(`${base}#/`)) node.$ref = target;
-  });
+  walkSchemas(
+    copy,
+    (node, at) => {
+      const ref = node.$ref;
+      if (
+        typeof ref !== "string" ||
+        !ref.startsWith("#") ||
+        !misread(ref) ||
+        inEmbedded(toPointer(at))
+      ) {
+        return;
+      }
+      const target = uriFor(fragmentPointer(ref) as string);
+      // The copy's own schema objects (from `forValues`), not the document's
+      // eslint-disable-next-line no-param-reassign
+      if (!target.startsWith(`${base}#/`)) node.$ref = target;
+    },
+    [],
+    true
+  );
   return uriFor;
 }
 

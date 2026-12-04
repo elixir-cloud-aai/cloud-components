@@ -450,4 +450,77 @@ describe("references in annotation schemas", () => {
       (await checkIoSchema(withContent("#/$defs/missing"))).valid
     ).to.equal(false);
   });
+
+  it("are found inside embedded resources", async () => {
+    const tabular = {
+      $schema: PROFILE_ID,
+      type: "object",
+      properties: {
+        inputs: {
+          $id: "https://example.org/embedded-inputs.json",
+          type: "object",
+          properties: {
+            t: {
+              type: "string",
+              "x-ga4gh-file": { kind: "file" },
+              "x-ga4gh-tabular-schema": { type: "object" },
+            },
+            c: {
+              type: "string",
+              contentMediaType: "application/json",
+              contentSchema: { type: "object" },
+            },
+          },
+        },
+      },
+    };
+    const result = await checkIoSchema(tabular);
+    expect(result.errors).to.deep.equal([]);
+    expect(result.valid).to.equal(true);
+    const inDefs = ioSchema(
+      { properties: { x: { $ref: "#/$defs/d" } } },
+      {
+        $defs: {
+          d: {
+            $id: "https://example.org/embedded-def.json",
+            type: "string",
+            contentMediaType: "application/json",
+            contentSchema: { type: "object" },
+          },
+        },
+      }
+    );
+    expect((await checkIoSchema(inDefs)).valid).to.equal(true);
+  });
+
+  it("are found under names with '#', and refer to such names", async () => {
+    const named = ioSchema({
+      properties: {
+        "a#b": {
+          type: "string",
+          contentMediaType: "application/json",
+          contentSchema: { type: "object" },
+        },
+      },
+    });
+    expect((await checkIoSchema(named)).errors).to.deep.equal([]);
+    const referring = ioSchema(
+      {
+        properties: {
+          c: {
+            type: "string",
+            contentMediaType: "application/json",
+            contentSchema: { $ref: "#/$defs/a%23b" },
+          },
+          t: {
+            type: "string",
+            "x-ga4gh-file": { kind: "file" },
+            "x-ga4gh-tabular-schema": { $ref: "#/$defs/a%23b" },
+          },
+        },
+      },
+      { $defs: { "a#b": { type: "object" } } }
+    );
+    expect((await checkIoSchema(referring)).errors).to.deep.equal([]);
+  });
 });
