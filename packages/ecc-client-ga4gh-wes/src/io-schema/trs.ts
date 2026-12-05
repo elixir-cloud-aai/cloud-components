@@ -78,7 +78,7 @@ export function findPrimaryDescriptorPath(files: unknown): string | null {
  * Percent-encodes a path segment: every character but the unreserved ones
  * of RFC 3986 (`encodeURIComponent` also keeps `!'()*`).
  */
-const encodeSegment = (segment: string) =>
+export const encodeSegment = (segment: string) =>
   encodeURIComponent(segment).replace(
     /[!'()*]/g,
     (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`

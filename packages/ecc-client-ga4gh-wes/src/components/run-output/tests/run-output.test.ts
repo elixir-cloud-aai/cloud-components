@@ -2,7 +2,7 @@
 /* eslint-disable no-script-url -- tests that script URLs are refused */
 import { expect, fixture, html, waitUntil } from "@open-wc/testing";
 import sinon from "sinon";
-import "../index.js";
+import { defineRunOutput } from "../index.js";
 import { ECCClientGa4ghWesRunOutput } from "../run-output.js";
 import type { WesOutputProvider } from "../../../providers/index.js";
 import { setDescriptionFormat } from "../../../io-schema/descriptions.js";
@@ -85,6 +85,22 @@ const settled = async (el: ECCClientGa4ghWesRunOutput) => {
 
 const downloadButtons = (el: ECCClientGa4ghWesRunOutput) =>
   root(el).querySelectorAll("[data-download]");
+
+describe("defineRunOutput", () => {
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("doesn't define the element again", () => {
+    // As when a second copy of the module runs: the element exists already
+    const define = sinon.spy(window.customElements, "define");
+    expect(() => defineRunOutput()).to.not.throw();
+    expect(define.called).to.equal(false);
+    expect(customElements.get("ecc-client-ga4gh-wes-run-output")).to.equal(
+      ECCClientGa4ghWesRunOutput
+    );
+  });
+});
 
 describe("ecc-client-ga4gh-wes-run-output", () => {
   afterEach(() => {

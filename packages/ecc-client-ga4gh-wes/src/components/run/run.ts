@@ -1,4 +1,4 @@
-import { LitElement, html, css } from "lit";
+import { LitElement, html, css, nothing, PropertyValues } from "lit";
 import { property, state } from "lit/decorators.js";
 import { ComponentStyles as TailwindStyles } from "./tw-styles.js";
 import { GlobalStyles } from "../../global.js";
@@ -10,6 +10,13 @@ import {
 } from "../../providers/wes-provider.js";
 import type { EccRunLogChangedEvent } from "../../events/ecc-run-log-changed.js";
 import { RestWesProvider } from "../../providers/rest-wes-provider.js";
+import type { WesOutputProvider } from "../../providers/wes-output-provider.js";
+import type {
+  NormalisedOutputs,
+  OutputOptions,
+} from "../../io-schema/outputs.js";
+import { FINAL_STATES } from "../../io-schema/states.js";
+import { DEFAULT_ALLOWED_SCHEMES } from "../../io-schema/files.js";
 import "@elixir-cloud/design/components/table/index.js";
 import "@elixir-cloud/design/components/button/index.js";
 import "@elixir-cloud/design/components/badge/index.js";
@@ -27,6 +34,21 @@ import "@elixir-cloud/design/components/collapsible/index.js";
  * @property {string} baseUrl - Base URL of the WES instance.
  * @property {string} runId - The ID of the workflow run to display.
  * @property {WesProvider} provider - Custom data provider (optional, overrides baseUrl).
+ * @property {unknown} ioSchema - The workflow's GA4GH IO Schema (optional).
+ *   With it, the Outputs tab shows the normalised outputs of a run that has
+ *   ended, each by its title, description and viewer hint; without it, the
+ *   raw `RunLog.outputs`.
+ * @property {OutputOptions | Function} outputOptions - What the deployment
+ *   knows about where the run keeps its files (`outputDir`, `localDir`,
+ *   `files`), or a function of the run log that returns it (also as a
+ *   promise), for the output normaliser (optional). Outputs are
+ *   normalised again when it changes: pass the same object or function
+ *   between renders (e.g. memoised in React).
+ * @property {WesOutputProvider} outputProvider - Fetches output files for
+ *   viewers and returns download URLs (optional; without it, URIs only).
+ * @property {string[]} allowedSchemes - URI schemes of outputs that may be
+ *   fetched or downloaded (optional; the default of
+ *   `ecc-client-ga4gh-wes-run-output` otherwise).
  *
  * @fires ecc-run-log-changed - Fired when run-log data loads; detail.runLog contains the RunLog.
  */
@@ -43,8 +65,28 @@ export class ECCClientGa4ghWesRun extends LitElement {
   ];
 
   @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ type: String, reflect: true }) runId = "";
+  @property({ type: String, reflect: true, attribute: "run-id" }) runId = "";
   @property({ attribute: false }) provider?: WesProvider;
+  @property({ attribute: false }) ioSchema?: unknown;
+  @property({ attribute: false }) outputOptions?:
+    | OutputOptions
+    | ((runLog: RunLog) => OutputOptions | Promise<OutputOptions>);
+
+  @property({ attribute: false }) outputProvider?: WesOutputProvider;
+  @property({ attribute: false }) allowedSchemes?: string[];
+
+  /** The normalised outputs of the run, with the schema */
+  @state() private normalised?: NormalisedOutputs;
+  /** The output schemas of `ioSchema`, by name, as the normaliser read them */
+  private declaredOutputs: Record<string, unknown> = {};
+  @state() private normalising = false;
+  @state() private outputsError?: string;
+
+  /** Number of the latest normalisation, to drop results of older ones */
+  private normalisations = 0;
+
+  /** Number of the latest run log request, to drop answers to older ones */
+  private runLogRequests = 0;
 
   @state() private run: RunLog | null = null;
   @state() private loading = false;
@@ -71,10 +113,65 @@ export class ECCClientGa4ghWesRun extends LitElement {
     }
   }
 
+  protected willUpdate(changed: PropertyValues<this>): void {
+    if (
+      changed.has("run" as keyof ECCClientGa4ghWesRun) ||
+      changed.has("ioSchema") ||
+      changed.has("outputOptions")
+    ) {
+      this.updateOutputs();
+    }
+  }
+
+  /**
+   * Normalises the outputs of the run with the IO schema, if both are set
+   * and the run has ended. The normaliser and the output element are
+   * loaded on demand, so pages without a schema don't load the validator.
+   */
+  private async updateOutputs(): Promise<void> {
+    this.normalisations += 1;
+    const request = this.normalisations;
+    const { run, ioSchema, outputOptions } = this;
+    this.normalised = undefined;
+    this.outputsError = undefined;
+    this.normalising = false;
+    if (!run || !ioSchema || !FINAL_STATES.includes(run.state)) return;
+    this.normalising = true;
+    const current = () => request === this.normalisations;
+    try {
+      const [{ displaySchema, normaliseOutputs, outputProperties }] =
+        await Promise.all([
+          import("../../io-schema/outputs.js"),
+          import("../run-output/index.js"),
+        ]);
+      const options =
+        typeof outputOptions === "function"
+          ? await outputOptions(run)
+          : outputOptions ?? {};
+      const result = await normaliseOutputs(ioSchema, run, options);
+      if (current()) {
+        this.declaredOutputs = Object.fromEntries(
+          Object.entries(outputProperties(ioSchema)).map(([name, schema]) => [
+            name,
+            displaySchema(ioSchema, schema),
+          ])
+        );
+        this.normalised = result;
+      }
+    } catch (err) {
+      if (current()) {
+        this.outputsError = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      if (current()) this.normalising = false;
+    }
+  }
+
   protected updated(changedProperties: Map<PropertyKey, unknown>): void {
     // Handle provider changes
     if (changedProperties.has("provider")) {
       if (!this.provider && !this.baseUrl) {
+        this.invalidateRunLog();
         this.error =
           "Please provide either a base URL for the WES API or a custom provider.";
         return;
@@ -84,6 +181,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
         this._provider = this.provider || null;
         if (this.runId) {
           this.loadRunData();
+        } else {
+          this.invalidateRunLog();
+          this.error = "Please provide a run ID.";
         }
       }
       return;
@@ -92,6 +192,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // Handle baseUrl changes
     if (changedProperties.has("baseUrl") && !this.provider) {
       if (!this.baseUrl) {
+        this.invalidateRunLog();
         this.error =
           "Please provide either a base URL for the WES API or a custom provider.";
         return;
@@ -106,11 +207,22 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // Handle runId changes
     if (changedProperties.has("runId") && this._provider) {
       if (!this.runId) {
+        this.invalidateRunLog();
         this.error = "Please provide a run ID.";
         return;
       }
       this.loadRunData();
     }
+  }
+
+  /**
+   * Drops the run shown and the answer of any pending run log request,
+   * e.g. when the run ID or the provider is cleared.
+   */
+  private invalidateRunLog(): void {
+    this.runLogRequests += 1;
+    this.run = null;
+    this.loading = false;
   }
 
   private initializeProvider(): void {
@@ -124,8 +236,14 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   private async loadRunData(): Promise<void> {
-    if (!this._provider || !this.runId) return;
+    if (!this._provider || !this.runId) {
+      this.invalidateRunLog();
+      return;
+    }
 
+    this.runLogRequests += 1;
+    const request = this.runLogRequests;
+    const current = () => request === this.runLogRequests;
     this.loading = true;
     this.error = null;
     this.run = null;
@@ -133,6 +251,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
 
     try {
       const runLog = await this._provider.getRunLog(this.runId);
+      // A newer request (another run ID or provider) supersedes this one
+      if (!current()) return;
       this.run = runLog;
       this.dispatchEvent(
         new CustomEvent<EccRunLogChangedEvent["detail"]>(
@@ -145,6 +265,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
         )
       );
     } catch (err) {
+      if (!current()) return;
       this.error =
         err instanceof Error ? err.message : "Failed to load run details";
       // eslint-disable-next-line no-console
@@ -153,7 +274,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
         breakPoint: "ECCClientGa4ghWesRun.loadRunData",
       });
     } finally {
-      this.loading = false;
+      if (current()) this.loading = false;
     }
   }
 
@@ -689,7 +810,202 @@ export class ECCClientGa4ghWesRun extends LitElement {
     `;
   }
 
+  private renderRawOutputs() {
+    return html`
+      <ecc-utils-design-code
+        value=${JSON.stringify(this.run?.outputs ?? null, null, 2)}
+        extension="json"
+        class="part:h-[500px]"
+        disabled
+        data-raw-outputs
+      ></ecc-utils-design-code>
+    `;
+  }
+
+  private static renderNotice(
+    kind: string,
+    text: unknown,
+    destructive = false
+  ) {
+    return html`<div
+      class="rounded-md border p-3 text-sm ${destructive
+        ? "border-destructive bg-destructive/10 text-destructive"
+        : "bg-muted text-muted-foreground"}"
+      data-notice=${kind}
+    >
+      ${text}
+    </div>`;
+  }
+
+  /** One output, as `ecc-client-ga4gh-wes-run-output` shows it. */
+  private renderOutput(name: string, schema: unknown, value: unknown) {
+    return html`<ecc-client-ga4gh-wes-run-output
+      .name=${name}
+      .schema=${schema as Record<string, unknown>}
+      .value=${value}
+      .provider=${this.outputProvider}
+      .allowedSchemes=${this.allowedSchemes ?? [...DEFAULT_ALLOWED_SCHEMES]}
+    ></ecc-client-ga4gh-wes-run-output>`;
+  }
+
+  /** The reports of the normaliser that the user should know about. */
+  private static renderReports(result: NormalisedOutputs) {
+    const notices: unknown[] = [];
+    const list = (items: string[]) => items.join(", ");
+    if (result.conformance === "partial") {
+      notices.push(
+        ECCClientGa4ghWesRun.renderNotice(
+          "partial",
+          `The run didn't complete (${result.state}): these outputs were produced, and may be incomplete.`,
+          true
+        )
+      );
+    }
+    if (result.conformance === "non-conformant") {
+      notices.push(
+        ECCClientGa4ghWesRun.renderNotice(
+          "non-conformant",
+          html`The outputs don't match the workflow's schema:
+            <ul class="list-disc pl-5" data-errors>
+              ${result.errors.map(
+                (error) =>
+                  html`<li>
+                    <code>${error.pointer || "/"}</code>: ${error.message}
+                  </li>`
+              )}
+            </ul>`,
+          true
+        )
+      );
+    }
+    const removed = Object.keys(result.removed);
+    if (removed.length) {
+      notices.push(
+        ECCClientGa4ghWesRun.renderNotice(
+          "removed",
+          `Left out, as their values are invalid: ${list(removed)}.`
+        )
+      );
+    }
+    const ambiguous = Object.entries(result.ambiguous);
+    if (ambiguous.length) {
+      notices.push(
+        ECCClientGa4ghWesRun.renderNotice(
+          "ambiguous",
+          `Not shown, as several files match: ${list(
+            ambiguous.map(([name, uris]) => `${name} (${uris.length} files)`)
+          )}.`
+        )
+      );
+    }
+    if (result.unconverted.length) {
+      notices.push(
+        ECCClientGa4ghWesRun.renderNotice(
+          "unconverted",
+          `Not shown, as they can't be converted: ${list(
+            result.unconverted.map(
+              ({ output, reason }) => `${output} (${reason})`
+            )
+          )}.`
+        )
+      );
+    }
+    if (result.skippedFiles.length) {
+      const count = result.skippedFiles.length;
+      notices.push(
+        ECCClientGa4ghWesRun.renderNotice(
+          "skipped",
+          `${count} listed ${
+            count === 1 ? "file was" : "files were"
+          } skipped, as their paths aren't safe.`
+        )
+      );
+    }
+    return notices;
+  }
+
+  /** The Outputs tab with the IO schema. */
+  private renderSchemaOutputs() {
+    if (!this.run) return nothing;
+    if (!FINAL_STATES.includes(this.run.state)) {
+      return ECCClientGa4ghWesRun.renderNotice(
+        "running",
+        "Outputs are shown when the run has ended."
+      );
+    }
+    if (this.outputsError !== undefined) {
+      return html`<div class="flex flex-col gap-3">
+        ${ECCClientGa4ghWesRun.renderNotice(
+          "error",
+          `The outputs can't be shown by the workflow's schema: ${this.outputsError} They are shown as reported.`,
+          true
+        )}
+        ${this.renderRawOutputs()}
+      </div>`;
+    }
+    const result = this.normalised;
+    if (this.normalising || !result) {
+      return html`<ecc-utils-design-skeleton
+        class="part:h-24 part:w-full"
+        data-loading
+      ></ecc-utils-design-skeleton>`;
+    }
+    const declared = this.declaredOutputs;
+    const present = Object.keys(declared).filter((name) =>
+      Object.prototype.hasOwnProperty.call(result.outputs, name)
+    );
+    const absent = Object.keys(declared).filter(
+      (name) =>
+        !present.includes(name) &&
+        !Object.prototype.hasOwnProperty.call(result.removed, name) &&
+        !Object.prototype.hasOwnProperty.call(result.ambiguous, name) &&
+        !result.unconverted.some(({ output }) => output === name)
+    );
+    const undeclared = Object.entries(result.undeclared);
+    const empty =
+      present.length === 0 &&
+      undeclared.length === 0 &&
+      result.unmatchedFiles.length === 0;
+    return html`<div class="flex flex-col gap-3" data-outputs>
+      ${ECCClientGa4ghWesRun.renderReports(result)}
+      <div>
+        ${present.map((name) =>
+          this.renderOutput(name, declared[name], result.outputs[name])
+        )}
+        ${undeclared.map(([name, value]) =>
+          // Without a description, and never as links: engine values
+          this.renderOutput(name, { title: name }, value)
+        )}
+        ${result.unmatchedFiles.length
+          ? this.renderOutput(
+              "other-files",
+              {
+                type: "array",
+                title: "Other files",
+                description: "Files of the run that no output describes.",
+                items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+              },
+              result.unmatchedFiles
+            )
+          : nothing}
+      </div>
+      ${empty
+        ? html`<p class="text-sm text-muted-foreground" data-empty>
+            No outputs.
+          </p>`
+        : nothing}
+      ${absent.length
+        ? html`<p class="text-sm text-muted-foreground" data-absent>
+            Not produced: ${absent.join(", ")}.
+          </p>`
+        : nothing}
+    </div>`;
+  }
+
   private renderOutputsTab() {
+    if (this.ioSchema && this.run) {
+      return html`<div class="mt-4">${this.renderSchemaOutputs()}</div>`;
+    }
     if (!this.run || !this.run.outputs) {
       return html`
         <div class="mt-4">
@@ -701,16 +1017,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
         </div>
       `;
     }
-    return html`
-      <div class="mt-4">
-        <ecc-utils-design-code
-          value=${JSON.stringify(this.run.outputs, null, 2)}
-          extension="json"
-          class="part:h-[500px]"
-          disabled
-        ></ecc-utils-design-code>
-      </div>
-    `;
+    return html` <div class="mt-4">${this.renderRawOutputs()}</div> `;
   }
 
   private hasTaskLogs(): boolean {

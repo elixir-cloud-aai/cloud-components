@@ -2,7 +2,8 @@
  * Public helpers of the GA4GH IO Schema support (`@elixir-cloud/wes/utils`):
  * schema checks and their validator, file reference checks, how
  * descriptions are rendered, and run requests from input values (engine
- * bindings, TRS workflow URLs, engine profiles).
+ * bindings, TRS workflow URLs, engine profiles), and the normalised
+ * outputs of runs.
  */
 export {
   checkIoSchema,
@@ -13,6 +14,7 @@ export {
 export type {
   InputsValidator,
   IoSchemaCheck,
+  OutputsValidator,
   IoSchemaValidator,
   SubschemaValidator,
   ValidationError,
@@ -51,3 +53,13 @@ export type {
   EngineProfile,
   EngineProfileContext,
 } from "../io-schema/engine-profiles.js";
+export { NormalisationError, normaliseOutputs } from "../io-schema/outputs.js";
+export { FINAL_STATES } from "../io-schema/states.js";
+export type {
+  Conformance,
+  NormalisedOutputs,
+  OutputError,
+  OutputOptions,
+  SkippedFile,
+  UnconvertedOutput,
+} from "../io-schema/outputs.js";

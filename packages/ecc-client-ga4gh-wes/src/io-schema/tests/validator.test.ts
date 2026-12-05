@@ -497,6 +497,19 @@ describe("names with '#'", () => {
       true
     );
   });
+
+  it("validates outputs under such names", async () => {
+    const result = await checkIoSchema(document);
+    if (!result.valid || !result.validateOutputs) {
+      throw new Error("The schema wasn't accepted.");
+    }
+    const { validateOutputs } = result;
+    expect(validateOutputs({ "x#y": null }).valid).to.equal(true);
+    expect(validateOutputs(3, "x#y").valid).to.equal(true);
+    const { valid, errors } = validateOutputs("s", "x#y");
+    expect(valid).to.equal(false);
+    expect(errors.map(({ pointer }) => pointer)).to.include("/x#y");
+  });
 });
 
 describe("references in annotation schemas", () => {
@@ -594,5 +607,71 @@ describe("references in annotation schemas", () => {
       { $defs: { "a#b": { type: "object" } } }
     );
     expect((await checkIoSchema(referring)).errors).to.deep.equal([]);
+  });
+});
+
+describe("validateOutputs", () => {
+  const PROFILE = PROFILE_SCHEMA.$id as string;
+  const withOutputs = {
+    $schema: PROFILE,
+    type: "object",
+    properties: {
+      inputs: { type: "object" },
+      outputs: {
+        type: "object",
+        properties: {
+          "a/b": { type: "integer" },
+          "x#y%z~": { type: "integer" },
+          count: { $ref: "#/$defs/count" },
+        },
+        required: ["count"],
+      },
+    },
+    $defs: { count: { type: "integer", minimum: 0 } },
+  };
+
+  const validatorOf = async (document: unknown) => {
+    const result = await checkIoSchema(document);
+    if (!result.valid || !result.validateOutputs) {
+      throw new Error("The schema wasn't accepted.");
+    }
+    return result.validateOutputs;
+  };
+
+  it("validates the outputs object against outputs", async () => {
+    const validateOutputs = await validatorOf(withOutputs);
+    expect(validateOutputs({ count: 2 })).to.deep.equal({
+      valid: true,
+      errors: [],
+    });
+    const { valid, errors } = validateOutputs({ count: -1, "a/b": "x" });
+    expect(valid).to.equal(false);
+    expect(errors.map(({ pointer }) => pointer).sort()).to.deep.equal([
+      "/a~1b",
+      "/count",
+    ]);
+    expect(validateOutputs({}).errors[0].pointer).to.equal("");
+  });
+
+  it("validates one output, with pointers into the outputs object", async () => {
+    const validateOutputs = await validatorOf(withOutputs);
+    expect(validateOutputs(-1, "count").errors[0].pointer).to.equal("/count");
+    expect(validateOutputs("x", "a/b").errors[0].pointer).to.equal("/a~1b");
+    expect(validateOutputs(3, "count").valid).to.equal(true);
+    expect(validateOutputs("x", "x#y%z~").errors[0].pointer).to.equal(
+      "/x#y%z~0"
+    );
+  });
+
+  it("accepts outputs that the schema doesn't declare, and schemas without outputs", async () => {
+    const validateOutputs = await validatorOf(withOutputs);
+    expect(validateOutputs("anything", "other").valid).to.equal(true);
+    const without = await validatorOf({
+      $schema: PROFILE,
+      type: "object",
+      properties: { inputs: { type: "object" } },
+    });
+    expect(without({ x: 1 }).valid).to.equal(true);
+    expect(without(1, "x").valid).to.equal(true);
   });
 });
