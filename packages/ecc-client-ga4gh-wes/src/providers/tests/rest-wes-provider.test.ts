@@ -142,6 +142,9 @@ describe("RestWesProvider", () => {
       "https://wes.example.org/logs/run-1/stdout"
     );
     expect(text).to.equal("hello");
+    expect(fetchStub.firstCall.args[0]).to.equal(
+      "https://wes.example.org/logs/run-1/stdout"
+    );
     const headers = new Headers(fetchStub.firstCall.args[1]?.headers);
     expect(headers.get("Authorization")).to.equal("Bearer test-token");
   });
@@ -151,7 +154,8 @@ describe("RestWesProvider", () => {
     await new TokenWesProvider(BASE_URL).getLog(
       "https://storage.example.com/run-1/stdout"
     );
-    const [, init] = fetchStub.firstCall.args;
+    const [url, init] = fetchStub.firstCall.args;
+    expect(url).to.equal("https://storage.example.com/run-1/stdout");
     expect(new Headers(init?.headers).has("Authorization")).to.equal(false);
     expect(init?.credentials).to.equal("omit");
   });

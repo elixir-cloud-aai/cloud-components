@@ -490,7 +490,10 @@ async function renderTasks(
     ></ecc-client-ga4gh-wes-run>`
   );
   await waitUntil(
-    () => el.shadowRoot?.querySelector("[data-task], [data-tasks-notice]"),
+    () =>
+      el.shadowRoot?.querySelector(
+        "[data-task], [data-tasks-notice], [data-tasks-empty]"
+      ) && !el.shadowRoot?.querySelector("[data-tasks-loading]"),
     "the tasks weren't shown",
     { timeout: 5000 }
   );
@@ -645,6 +648,10 @@ describe("ecc-client-ga4gh-wes-run tasks", () => {
     expect(more).to.not.equal(null);
     more?.click();
     await waitUntil(() => tasks(el).length === 2, "no second page");
+    expect(tasks(el).map((task) => task.dataset.task)).to.deep.equal([
+      "align",
+      "count",
+    ]);
     expect(provider.calls).to.deep.equal([undefined, "p2"]);
     expect(el.shadowRoot?.querySelector("[data-load-more]")).to.equal(null);
   });
@@ -712,5 +719,47 @@ describe("ecc-client-ga4gh-wes-run tasks", () => {
       () => el.shadowRoot?.querySelector("[data-log-hint]"),
       "no hint"
     );
+    expect(
+      el.shadowRoot?.querySelector<HTMLElement & { value: string }>(
+        "[data-stdout]"
+      )?.value
+    ).to.equal("plain text");
+  });
+
+  it("offers a retry when the task listing fails", async () => {
+    const provider = new TaskProvider(byUrl(), {});
+    const el = await renderTasks(provider);
+    provider.pages[""] = { task_logs: [{ id: "t1", name: "align" }] };
+    el.shadowRoot?.querySelector<HTMLElement>("[data-tasks-retry]")?.click();
+    await waitUntil(() => tasks(el).length === 1, "the retry listed nothing");
+    expect(el.shadowRoot?.querySelector("[data-tasks-notice]")).to.equal(null);
+  });
+
+  it("offers the next page after an empty page", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": { task_logs: [], next_page_token: "p2" },
+      p2: { task_logs: [{ id: "t2", name: "count" }] },
+    });
+    const el = await renderTasks(provider);
+    el.shadowRoot?.querySelector<HTMLElement>("[data-load-more]")?.click();
+    await waitUntil(() => tasks(el).length === 1, "no second page");
+  });
+
+  it("fetches a task's logs only when it is opened", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": {
+        task_logs: [
+          { id: "t1", name: "align", stdout: "https://wes.example.org/l/1" },
+        ],
+      },
+    });
+    const el = await renderTasks(provider);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(provider.logs).to.deep.equal([]);
+    (tasks(el)[0] as HTMLElement & { toggleOpen(): void }).toggleOpen();
+    await waitUntil(() => provider.logs.length > 0, "no log fetched");
+    expect(provider.logs).to.deep.equal(["https://wes.example.org/l/1"]);
   });
 });

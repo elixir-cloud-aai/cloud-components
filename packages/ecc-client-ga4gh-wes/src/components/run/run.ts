@@ -102,6 +102,12 @@ export class ECCClientGa4ghWesRun extends LitElement {
   @state() private tasksNextPage?: string;
   @state() private tasksLoading = false;
   @state() private tasksNotice?: string;
+  // The page token of a listing that failed, to offer a retry (`null`:
+  // the first page)
+  @state() private tasksRetry?: string | null;
+  // Positions of the tasks whose details are open: logs are fetched only
+  // for open tasks, not for every task of a page
+  @state() private openTasks: ReadonlySet<number> = new Set();
 
   // Number of the latest task listing, to drop pages of an earlier run
   private taskListings = 0;
@@ -309,6 +315,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
     this.tasksNextPage = undefined;
     this.tasksLoading = false;
     this.tasksNotice = undefined;
+    this.tasksRetry = undefined;
+    this.openTasks = new Set();
   }
 
   /** Lists the next page of the run's tasks (WES 1.1 `task_logs_url`). */
@@ -325,6 +333,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     const listing = this.taskListings;
     this.tasksLoading = true;
     this.tasksNotice = undefined;
+    this.tasksRetry = undefined;
     try {
       const page = await provider.listRunTasks(
         this.run.run_id,
@@ -339,6 +348,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       this.tasksNotice = `The run's tasks couldn't be listed: ${
         err instanceof Error ? err.message : String(err)
       }`;
+      this.tasksRetry = pageToken ?? null;
     } finally {
       if (listing === this.taskListings) this.tasksLoading = false;
     }
@@ -866,6 +876,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
             <div>
               <h4 class="font-medium mb-2">Standard Output</h4>
               <ecc-utils-design-code
+                data-stdout
                 value=${stdoutValue}
                 extension="log"
                 class="part:h-[300px]"
@@ -877,6 +888,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
             <div>
               <h4 class="font-medium mb-2">Standard Error</h4>
               <ecc-utils-design-code
+                data-stderr
                 value=${stderrValue}
                 extension="log"
                 class="part:h-[300px]"
@@ -907,29 +919,34 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   private renderTaskLogsTab() {
-    if (this.tasks.length === 0) {
-      return html`
-        <div class="mt-4">
-          <ecc-utils-design-card>
-            <ecc-utils-design-card-content>
-              <p class="text-muted-foreground" data-tasks-notice>
-                ${this.tasksNotice ??
-                (this.tasksLoading
-                  ? "Loading the tasks..."
-                  : "No task logs available.")}
-              </p>
-            </ecc-utils-design-card-content>
-          </ecc-utils-design-card>
-        </div>
-      `;
-    }
     return html`
       <div class="mt-4 space-y-2">
+        ${this.tasks.length === 0 && !this.tasksNotice
+          ? html`<ecc-utils-design-card>
+              <ecc-utils-design-card-content>
+                ${this.tasksLoading
+                  ? html`<p class="text-muted-foreground" data-tasks-loading>
+                      Loading the tasks...
+                    </p>`
+                  : html`<p class="text-muted-foreground" data-tasks-empty>
+                      No task logs available.
+                    </p>`}
+              </ecc-utils-design-card-content>
+            </ecc-utils-design-card>`
+          : nothing}
         ${this.tasks.map((task, index) => {
           const label = task.name || task.id || `Task ${index + 1}`;
+          const open = this.openTasks.has(index);
           // Keys by position: pages are appended, so positions stay
           return html`
-            <ecc-utils-design-collapsible data-task=${label}>
+            <ecc-utils-design-collapsible
+              data-task=${label}
+              @ecc-collapsible-toggled=${(
+                event: CustomEvent<{
+                  open: boolean;
+                }>
+              ) => this.toggleTask(index, event.detail.open)}
+            >
               <ecc-utils-design-collapsible-trigger class="part:w-full">
                 <div
                   class="flex items-center justify-between font-medium p-2 border rounded-md"
@@ -943,7 +960,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
               <ecc-utils-design-collapsible-content>
                 <div class="p-4 border border-t-0 rounded-b-md">
                   ${ECCClientGa4ghWesRun.renderTaskDetails(task)}
-                  ${this.renderLog(task, `task_logs-${index}`)}
+                  ${open ? this.renderLog(task, `task_logs-${index}`) : nothing}
                 </div>
               </ecc-utils-design-collapsible-content>
             </ecc-utils-design-collapsible>
@@ -953,6 +970,15 @@ export class ECCClientGa4ghWesRun extends LitElement {
           ? html`<p class="text-sm text-destructive" data-tasks-notice>
               ${this.tasksNotice}
             </p>`
+          : nothing}
+        ${this.tasksRetry !== undefined
+          ? html`<ecc-utils-design-button
+              variant="outline"
+              data-tasks-retry
+              ?disabled=${this.tasksLoading}
+              @click=${() => this.loadTasks(this.tasksRetry ?? undefined)}
+              >Try again</ecc-utils-design-button
+            >`
           : nothing}
         ${this.tasksNextPage
           ? html`<ecc-utils-design-button
@@ -967,6 +993,14 @@ export class ECCClientGa4ghWesRun extends LitElement {
           : nothing}
       </div>
     `;
+  }
+
+  /** Records whether a task's details are open (its logs load then). */
+  private toggleTask(index: number, open: boolean): void {
+    const openTasks = new Set(this.openTasks);
+    if (open) openTasks.add(index);
+    else openTasks.delete(index);
+    this.openTasks = openTasks;
   }
 
   private renderRawOutputs() {

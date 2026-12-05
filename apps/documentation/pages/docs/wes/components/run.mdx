@@ -82,8 +82,8 @@ This example shows the details for a specific workflow run ID.
 
 The Task Logs tab shows the run's tasks:
 
-- the inline `task_logs` of the run log, or, for WES 1.1 servers that give only `task_logs_url` (e.g. Conquest), the tasks listed by the provider's `listRunTasks()` (`GET /runs/{run_id}/tasks`), a page at a time, with a button for the next page;
-- for each task its name, ID, start and end time, exit code, system logs, its TES task (`tes_uri`, a link only if it is an HTTP(S) URL) and its logs.
+- the inline `task_logs` of the run log, or, for WES 1.1 servers that give only `task_logs_url` (e.g. Conquest), the tasks listed by the provider's `listRunTasks()` (`GET /runs/{run_id}/tasks`), a page at a time, with a button for the next page (also after an empty page) and one to try again if a listing fails;
+- for each task its name, ID, start and end time, exit code, system logs, its TES task (`tes_uri`, a link only if it is an HTTP(S) URL) and its logs, which are fetched when the task is opened.
 
 Log URLs are fetched with the provider's `getLog()` (with `RestWesProvider`: the service's authorization for its own origin, no credentials elsewhere). Providers without `getLog()` fetch them without credentials, also on the page's own origin: implement `getLog()` if your logs need cookies or a token. Log values that aren't URLs are shown as given, with a hint.
 
