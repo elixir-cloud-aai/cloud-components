@@ -2,7 +2,7 @@
 /* eslint-disable no-script-url -- tests that script URLs are refused */
 import { expect, fixture, html, waitUntil } from "@open-wc/testing";
 import sinon from "sinon";
-import "../index.js";
+import { defineRunOutput } from "../index.js";
 import { ECCClientGa4ghWesRunOutput } from "../run-output.js";
 import type { WesOutputProvider } from "../../../providers/index.js";
 import { setDescriptionFormat } from "../../../io-schema/descriptions.js";
@@ -87,6 +87,15 @@ const downloadButtons = (el: ECCClientGa4ghWesRunOutput) =>
   root(el).querySelectorAll("[data-download]");
 
 describe("ecc-client-ga4gh-wes-run-output", () => {
+  it("is defined once, also when defined again", () => {
+    // As when a second bundle loads the module again
+    expect(() => defineRunOutput()).to.not.throw();
+    expect(() => defineRunOutput()).to.not.throw();
+    expect(customElements.get("ecc-client-ga4gh-wes-run-output")).to.equal(
+      ECCClientGa4ghWesRunOutput
+    );
+  });
+
   afterEach(() => {
     sinon.restore();
     ECCClientGa4ghWesRunOutput.maxColumns = 100;
