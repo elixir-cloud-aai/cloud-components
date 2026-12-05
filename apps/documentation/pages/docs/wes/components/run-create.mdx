@@ -77,13 +77,13 @@ This example shows the basic form for creating a new workflow run.
 
 ### Schema mode
 
-With an IO schema and the TRS tool version to run, the form shows the workflow's inputs ([`ecc-client-ga4gh-wes-io-form`](./io-form)) instead of the raw fields, and the workflow that will run: its type and language version (from the schema's `x-ga4gh-workflow`, else the first version of the TRS tool version that the service runs, else the first version of the TRS tool version) and the workflow URL (the plain primary descriptor in TRS). It says when the WES service doesn't run the workflow's type or version (from its `service-info`; if that can't be loaded, schema mode doesn't submit), and submits only valid values. When `ioSchema` is replaced, the values of the old form are dropped and the run can be submitted once the new form has valid values. The I/O form element is loaded on demand; if it can't be loaded, the error shows in the form's error area.
+With an IO schema and the TRS tool version to run, the form shows the workflow's inputs ([`ecc-client-ga4gh-wes-io-form`](./io-form)) instead of the raw fields, and the workflow that will run: its type and language version (from the schema's `x-ga4gh-workflow`, else the first version of the TRS tool version that the service runs, else the first version of the TRS tool version) and the workflow URL (the plain primary descriptor in TRS). It says when the WES service doesn't run the workflow's type or version (from its `service-info`; if that can't be loaded, schema mode doesn't submit), and submits only valid values. When `ioSchema` is replaced, the values of the old form are dropped and the run can be submitted once the new form has valid values. A new `provider` object loads `service-info` again and blocks submission until it arrives, so keep the provider stable (e.g. `useMemo` in React). The I/O form element is loaded on demand; if it can't be loaded, the error shows in the form's error area.
 
 On submit, the values are translated into `workflow_params` by the profile's engine binding for the descriptor type (`NFL`, `SMK`, `WDL`, `CWL`); values that the binding refuses (e.g. a file reference with a scheme that isn't allowed) are shown as `<JSON Pointer>: <message>`, and `ecc-run-create-failed` is fired with that text. The engine parameters (a JSON object of strings), tags (unique keys) and attachments of the advanced section are added; each click submits one run. An `engineProfile` then adapts the request to a particular WES server.
 
 This preview uses a provider that submits nothing and shows the request instead:
 
-<Tabs items={['Preview', 'React']}>
+<Tabs items={['Preview', 'React', 'HTML']}>
   <Tabs.Tab>
     <RunCreateSchemaPreview />
   </Tabs.Tab>
@@ -115,6 +115,35 @@ This preview uses a provider that submits nothing and shows the request instead:
     }
     ```
   </Tabs.Tab>
+  <Tabs.Tab>
+    ```html showLineNumbers copy filename="run-create-schema.html"
+    <!DOCTYPE html>
+    <html>
+      <body>
+        <ecc-client-ga4gh-wes-run-create allowed-schemes="drs https">
+        </ecc-client-ga4gh-wes-run-create>
+
+        <script type="module">
+          import { RestWesProvider } from 'https://esm.sh/@elixir-cloud/wes@2.0.0-alpha.1/providers';
+
+          const element = document.querySelector('ecc-client-ga4gh-wes-run-create');
+          element.provider = new RestWesProvider(
+            'https://wes.example.com/ga4gh/wes/v1'
+          );
+          // The IO schema of the tool version, e.g. fetched from TRS
+          element.ioSchema = await (await fetch('ga4gh-io.schema.json')).json();
+          element.trsToolVersion = {
+            trsUrl: 'https://trs.example.org/ga4gh/trs/v2',
+            toolId: 'greetings',
+            versionId: '1.0.0',
+            primaryDescriptorPath: 'main.nf',
+            descriptorTypeVersions: ['DSL2'],
+          };
+        </script>
+      </body>
+    </html>
+    ```
+  </Tabs.Tab>
 </Tabs>
 
 #### Engine profiles
@@ -131,7 +160,7 @@ Some WES servers need more than the profile's binding gives. An engine profile (
 | `ioSchema`       | `object`            | `undefined`        | An IO schema (GA4GH IO Schema Profile 0.3.0); switches to schema mode |
 | `trsToolVersion` | `TrsToolVersionRef` | `undefined`        | The TRS tool version to run in schema mode: `trsUrl`, `toolId`, `versionId`, and optionally `primaryDescriptorPath` (as TRS lists it; else the schema's `primary_descriptor_path`), `descriptorTypeVersions` (of the tool version) and `primaryDescriptorUrl` (for engine profiles) |
 | `engineProfile`  | `EngineProfile`     | `undefined`        | Adapts the built request to a WES server, e.g. `conquestEngineProfile` |
-| `allowedSchemes` | `string[]`          | `['drs', 'https']` | URI schemes that file references may have in schema mode, in the I/O form and in the built request |
+| `allowedSchemes` | `string[]`          | `['drs', 'https']` | URI schemes that file references may have in schema mode, in the I/O form and in the built request; attribute `allowed-schemes`, separated by spaces or commas, in any case |
 
 ## Events
 
