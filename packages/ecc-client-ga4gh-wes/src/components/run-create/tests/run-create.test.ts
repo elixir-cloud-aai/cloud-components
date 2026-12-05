@@ -126,6 +126,7 @@ const render = async (
       .ioSchema=${extra.ioSchema ?? SCHEMA}
       .trsToolVersion=${extra.trsToolVersion ?? TRS}
       .engineProfile=${extra.engineProfile}
+      .serviceInfoTimeout=${extra.serviceInfoTimeout ?? 30000}
     ></ecc-client-ga4gh-wes-run-create>`
   );
   // The I/O form is loaded on demand: wait until it is defined and has
@@ -146,6 +147,12 @@ const deferred = <T>() => {
   });
   return { promise, resolve: (value: T) => settle?.(value) };
 };
+
+/** A promise that never settles. */
+const never = <T>() =>
+  new Promise<T>(() => {
+    // Never settles
+  });
 
 /** Waits for the given time. */
 const pause = (ms: number) =>
@@ -406,6 +413,66 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
       expect(root(el).textContent).to.contain("Loading the workflow types");
       pending.resolve(await answer);
       await waitUntil(() => root(el).querySelector("[data-workflow]"));
+    });
+
+    it("gives up on service-info that doesn't arrive", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      provider.getServiceInfo = () => never<ServiceInfo>();
+      const el = await render(provider, { serviceInfoTimeout: 50 });
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      await waitUntil(() => errorText(el).includes("service-info"));
+      expect(submitButton(el).disabled).to.equal(true);
+    });
+
+    it("forgets a failed service-info when loading it again", async () => {
+      const failing = new FakeProvider(NFL_ONLY);
+      failing.getServiceInfo = () => Promise.reject(new Error("offline"));
+      const el = await render(failing);
+      await waitUntil(() => errorText(el).includes("service-info"));
+      const next = new FakeProvider(NFL_ONLY);
+      next.getServiceInfo = () => never<ServiceInfo>();
+      el.provider = next;
+      await pause(50);
+      expect(root(el).querySelector('[role="alert"]')).to.equal(null);
+      expect(root(el).textContent).to.contain("Loading the workflow types");
+    });
+
+    it("doesn't submit when the provider changes while preparing", async () => {
+      const first = new FakeProvider(NFL_ONLY);
+      const second = new FakeProvider(NFL_ONLY);
+      const el = await render(first);
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      const failed = oneEvent(el, "ecc-run-create-failed");
+      submitButton(el).click();
+      el.provider = second;
+      const event = await failed;
+      expect(event.detail.error).to.contain("changed");
+      await pause(50);
+      expect(first.submitted).to.have.length(0);
+      expect(second.submitted).to.have.length(0);
+    });
+
+    it("keeps a replaced form when an earlier run is submitted", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const answer = deferred<{ run_id: string }>();
+      provider.runWorkflow = async (request: RunRequest) => {
+        provider.submitted.push(request);
+        return answer.promise;
+      };
+      const el = await render(provider);
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      const submitted = oneEvent(el, "ecc-run-submitted");
+      submitButton(el).click();
+      await waitUntil(() => provider.submitted.length === 1);
+      const optional = structuredClone(SCHEMA);
+      optional.properties.inputs.required = [];
+      el.ioSchema = optional;
+      await el.updateComplete;
+      await enter(el, { threads: 3 });
+      answer.resolve({ run_id: "run-1" });
+      await submitted;
+      await el.updateComplete;
+      expect(submitButton(el).disabled).to.equal(false);
     });
 
     it("takes the allowed schemes from the attribute", async () => {

@@ -96,6 +96,9 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   @property({ attribute: false }) ioSchema?: unknown;
   @property({ attribute: false }) trsToolVersion?: TrsToolVersionRef;
   @property({ attribute: false }) engineProfile?: EngineProfile;
+  @property({ type: Number, attribute: "service-info-timeout" })
+  serviceInfoTimeout = 30000;
+
   // As on the I/O form: schemes separated by spaces or commas, any case
   @property({
     attribute: "allowed-schemes",
@@ -147,10 +150,27 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   // provider can't overwrite the current one
   private serviceInfoRequest = 0;
 
+  // Counts changes of what a submission is built from, so that a
+  // submission prepared before a change is neither sent nor resets the
+  // replaced form
+  private submissionContext = 0;
+
   protected willUpdate(changedProperties: Map<PropertyKey, unknown>): void {
     // The values of a replaced form must not reach the new workflow: the
     // run can't be submitted until the form reports its state again
     if (changedProperties.has("ioSchema")) this.ioChange = null;
+    if (
+      [
+        "ioSchema",
+        "trsToolVersion",
+        "engineProfile",
+        "allowedSchemes",
+        "provider",
+        "baseUrl",
+      ].some((name) => changedProperties.has(name))
+    ) {
+      this.submissionContext += 1;
+    }
   }
 
   protected async firstUpdated(): Promise<void> {
@@ -216,11 +236,27 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
 
     this.serviceInfoRequest += 1;
     const request = this.serviceInfoRequest;
+    this.serviceInfoFailed = false;
     this.loading = true;
     this.error = null;
 
     try {
-      const serviceInfo = await this._provider.getServiceInfo();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `The service's service-info didn't arrive within ${this.serviceInfoTimeout} ms.`
+              )
+            ),
+          this.serviceInfoTimeout
+        );
+      });
+      const serviceInfo = await Promise.race([
+        this._provider.getServiceInfo(),
+        timeout,
+      ]).finally(() => clearTimeout(timer));
       if (request !== this.serviceInfoRequest) return;
       this.serviceInfo = serviceInfo;
       this.serviceInfoFailed = false;
@@ -540,6 +576,9 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   ): Promise<RunRequest> {
     const run = this.schemaRun();
     if (run.error !== null) throw new Error(run.error);
+    // Taken before the first await, with the schema and the values
+    const { engineProfile } = this;
+    const primaryDescriptorUrl = this.trsToolVersion?.primaryDescriptorUrl;
     const built = await buildRunRequest(
       this.ioSchema,
       this.ioChange?.values ?? {},
@@ -553,10 +592,10 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       ...built,
       workflow_engine_parameters: engineParameters,
     };
-    return this.engineProfile
-      ? this.engineProfile.apply(request, {
+    return engineProfile
+      ? engineProfile.apply(request, {
           descriptorType: run.binding.descriptorType,
-          primaryDescriptorUrl: this.trsToolVersion?.primaryDescriptorUrl,
+          primaryDescriptorUrl,
         })
       : request;
   }
@@ -581,6 +620,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     this.submitting = true;
     this.error = null;
     this.success = null;
+    const context = this.submissionContext;
+    const provider = this._provider;
 
     try {
       // Parse tags from key-value pairs to object
@@ -608,7 +649,12 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
           this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
       };
 
-      const result = await this._provider.runWorkflow(runRequest);
+      if (context !== this.submissionContext) {
+        throw new Error(
+          "The workflow, its inputs or the service changed while the run was prepared; nothing was submitted."
+        );
+      }
+      const result = await provider.runWorkflow(runRequest);
 
       this.success = `Workflow submitted successfully! Run ID: ${result.run_id}`;
 
@@ -624,8 +670,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         })
       );
 
-      // Reset form
-      this.resetForm();
+      // Reset the form, unless it was replaced meanwhile
+      if (context === this.submissionContext) this.resetForm();
     } catch (err) {
       if (err instanceof TranslationError) {
         this.error = `${err.pointer || "/"}: ${err.message}`;
