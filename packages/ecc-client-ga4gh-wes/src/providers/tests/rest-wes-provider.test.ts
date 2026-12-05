@@ -30,6 +30,8 @@ const callAllMethods = async (provider: RestWesProvider) => {
   await provider.getRunLog("run-1");
   await provider.getRunStatus("run-1");
   await provider.cancelRun("run-1");
+  await provider.listRunTasks("run-1", 10, "next");
+  await provider.getLog(`${BASE_URL}/runs/run-1/logs/stdout`);
 };
 
 describe("RestWesProvider", () => {
@@ -48,7 +50,7 @@ describe("RestWesProvider", () => {
   it("sends requests without headers by default", async () => {
     await callAllMethods(new RestWesProvider(BASE_URL));
 
-    expect(fetchStub.callCount).to.equal(6);
+    expect(fetchStub.callCount).to.equal(8);
     fetchStub.getCalls().forEach((call) => {
       expect(call.args[1]?.headers).to.equal(undefined);
     });
@@ -57,7 +59,7 @@ describe("RestWesProvider", () => {
   it("sends every request through an overridden fetch", async () => {
     await callAllMethods(new TokenWesProvider(BASE_URL));
 
-    expect(fetchStub.callCount).to.equal(6);
+    expect(fetchStub.callCount).to.equal(8);
     fetchStub.getCalls().forEach((call) => {
       const headers = new Headers(call.args[1]?.headers);
       expect(headers.get("Authorization")).to.equal("Bearer test-token");
@@ -72,5 +74,72 @@ describe("RestWesProvider", () => {
     expect(init.body).to.be.instanceOf(FormData);
     // The browser sets the multipart boundary only if Content-Type is unset
     expect(new Headers(init.headers).has("Content-Type")).to.equal(false);
+  });
+
+  it("lists a run's tasks by page", async () => {
+    fetchStub.callsFake(
+      async () =>
+        new Response(
+          JSON.stringify({
+            task_logs: [{ id: "t1", name: "align" }],
+            next_page_token: "p2",
+          }),
+          { status: 200 }
+        )
+    );
+    const page = await new RestWesProvider(BASE_URL).listRunTasks(
+      "run/1",
+      50,
+      "p1"
+    );
+    expect(fetchStub.firstCall.args[0]).to.equal(
+      `${BASE_URL}/runs/run%2F1/tasks?page_size=50&page_token=p1`
+    );
+    expect(page.task_logs[0].id).to.equal("t1");
+    expect(page.next_page_token).to.equal("p2");
+  });
+
+  it("fetches logs on the service's origin with its fetch", async () => {
+    fetchStub.callsFake(async () => new Response("hello", { status: 200 }));
+    const text = await new TokenWesProvider(BASE_URL).getLog(
+      "https://wes.example.org/logs/run-1/stdout"
+    );
+    expect(text).to.equal("hello");
+    const headers = new Headers(fetchStub.firstCall.args[1]?.headers);
+    expect(headers.get("Authorization")).to.equal("Bearer test-token");
+  });
+
+  it("fetches logs on other origins without credentials", async () => {
+    fetchStub.callsFake(async () => new Response("hello", { status: 200 }));
+    await new TokenWesProvider(BASE_URL).getLog(
+      "https://storage.example.com/run-1/stdout"
+    );
+    const [, init] = fetchStub.firstCall.args;
+    expect(new Headers(init?.headers).has("Authorization")).to.equal(false);
+    expect(init?.credentials).to.equal("omit");
+  });
+
+  it("refuses log URLs that aren't http(s)", async () => {
+    let error: unknown;
+    try {
+      await new RestWesProvider(BASE_URL).getLog("file:///etc/passwd");
+    } catch (err) {
+      error = err;
+    }
+    expect(error).to.be.instanceOf(Error);
+    expect(fetchStub.callCount).to.equal(0);
+  });
+
+  it("reports a log that can't be fetched", async () => {
+    fetchStub.callsFake(
+      async () => new Response("", { status: 404, statusText: "Not Found" })
+    );
+    let error: unknown;
+    try {
+      await new RestWesProvider(BASE_URL).getLog(`${BASE_URL}/logs/x`);
+    } catch (err) {
+      error = err;
+    }
+    expect((error as Error).message).to.contain("404");
   });
 });
