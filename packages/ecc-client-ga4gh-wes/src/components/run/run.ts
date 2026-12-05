@@ -171,6 +171,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // Handle provider changes
     if (changedProperties.has("provider")) {
       if (!this.provider && !this.baseUrl) {
+        this.invalidateRunLog();
         this.error =
           "Please provide either a base URL for the WES API or a custom provider.";
         return;
@@ -188,6 +189,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // Handle baseUrl changes
     if (changedProperties.has("baseUrl") && !this.provider) {
       if (!this.baseUrl) {
+        this.invalidateRunLog();
         this.error =
           "Please provide either a base URL for the WES API or a custom provider.";
         return;
@@ -202,11 +204,22 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // Handle runId changes
     if (changedProperties.has("runId") && this._provider) {
       if (!this.runId) {
+        this.invalidateRunLog();
         this.error = "Please provide a run ID.";
         return;
       }
       this.loadRunData();
     }
+  }
+
+  /**
+   * Drops the run shown and the answer of any pending run log request,
+   * e.g. when the run ID or the provider is cleared.
+   */
+  private invalidateRunLog(): void {
+    this.runLogRequests += 1;
+    this.run = null;
+    this.loading = false;
   }
 
   private initializeProvider(): void {
@@ -220,7 +233,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   private async loadRunData(): Promise<void> {
-    if (!this._provider || !this.runId) return;
+    if (!this._provider || !this.runId) {
+      this.invalidateRunLog();
+      return;
+    }
 
     this.runLogRequests += 1;
     const request = this.runLogRequests;
