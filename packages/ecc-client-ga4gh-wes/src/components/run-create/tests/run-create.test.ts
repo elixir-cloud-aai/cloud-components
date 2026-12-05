@@ -396,6 +396,27 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
       );
     });
 
+    it("shows the loading of service-info without an error", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const pending = deferred<ServiceInfo>();
+      const answer = provider.getServiceInfo();
+      provider.getServiceInfo = () => pending.promise;
+      const el = await render(provider);
+      expect(root(el).querySelector('[role="alert"]')).to.equal(null);
+      expect(root(el).textContent).to.contain("Loading the workflow types");
+      pending.resolve(await answer);
+      await waitUntil(() => root(el).querySelector("[data-workflow]"));
+    });
+
+    it("takes the allowed schemes from the attribute", async () => {
+      const el = await fixture<ECCClientGa4ghWesRunCreate>(
+        html`<ecc-client-ga4gh-wes-run-create
+          allowed-schemes="DRS, s3"
+        ></ecc-client-ga4gh-wes-run-create>`
+      );
+      expect(el.allowedSchemes).to.deep.equal(["drs", "s3"]);
+    });
+
     it("prefers a language version that the service runs", async () => {
       const el = await render(new FakeProvider(NFL_ONLY), {
         trsToolVersion: { ...TRS, descriptorTypeVersions: ["DSL1", "DSL2"] },
