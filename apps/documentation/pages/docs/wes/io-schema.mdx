@@ -6,7 +6,7 @@ The WES components understand the [GA4GH IO Schema Profile](https://github.com/e
 
 ## Profile version
 
-The package supports version **0.3.0** of the profile, pinned at commit [`2c3dc49`](https://github.com/elixir-cloud-aai/ga4gh-io-schema/tree/2c3dc49ad89f0a556272f160369a2a2d7a21dac3). Its meta-schema and vocabularies are bundled with the package; `scripts/sync-io-schema.mjs` in the package copies them, the conformance suite and the example schemas from a checkout of the profile's repository at the pinned commit.
+The package supports version **0.3.0** of the profile, pinned at commit [`2c3dc49`](https://github.com/elixir-cloud-aai/ga4gh-io-schema/tree/2c3dc49ad89f0a556272f160369a2a2d7a21dac3). Its meta-schema and vocabularies are bundled with the package; `scripts/sync-io-schema.mjs` in the package copies them, the conformance suite, the test vectors and the example schemas from a checkout of the profile's repository at the pinned commit.
 
 ## Checks
 
@@ -50,6 +50,30 @@ JSON Schema can't check the values of file references (`x-ga4gh-file`), so the c
 - Control characters and leading or trailing whitespace are refused, as they could hide a scheme.
 
 Outputs must be absolute URIs. The checks pass the profile's test vectors for file reference values (`tests/vectors/file-values`).
+
+## Run requests
+
+`@elixir-cloud/wes/utils` builds WES run requests from input values by the profile's [engine bindings](https://ga4gh-io-schema.readthedocs.io/en/latest/specification/engine-bindings/), which [`ecc-client-ga4gh-wes-run-create`](./components/run-create#schema-mode) uses in schema mode:
+
+```typescript
+import {
+  buildRunRequest,
+  findPrimaryDescriptorPath,
+  trsDescriptorUrl,
+} from '@elixir-cloud/wes/utils';
+
+const request = await buildRunRequest(schema, values, {
+  workflowUrl: trsDescriptorUrl(trsUrl, toolId, versionId, 'NFL', findPrimaryDescriptorPath(files)),
+  binding: { descriptorTypeVersion: 'DSL2' }, // only if the schema has none
+});
+```
+
+- `toWorkflowParams()` checks the schema, validates the values against `inputs`, checks every file reference value, and translates the values for the descriptor type: unqualified names for `NFL` and `SMK`, names qualified with the entry point for `WDL`, `File` and `Directory` objects for CWL file values. Inputs are renamed by `x-ga4gh-parameter` (schemas of one input that name different parameters are refused); defaults of the schema are never inserted. Values that Nextflow or the CWL loader would change (`${`, keys with `-` for Nextflow; `File` objects, keys with `$` or `:` for CWL) are refused. Values nested more than 64 levels deep are refused. Errors are `TranslationError`s with the JSON Pointer of the value.
+- `buildRunRequest()` adds `workflow_type`, `workflow_type_version` and `workflow_url` (for CWL, with the entry point as its fragment). Tags and engine parameters are left to the caller and to [engine profiles](./components/run-create#engine-profiles).
+- `trsDescriptorUrl()`, `findPrimaryDescriptorPath()` and `findSchemaFile()` give the workflow URL of a TRS tool version and find its IO schema among its files.
+- `unsupportedBy()` says whether a WES service runs a binding's type and version, by its `service-info`.
+
+The translation passes the profile's test vectors (`tests/vectors/wes-params`, `workflow-urls` and `trs-files`). It needs a validator that can check subschemas (`validateAt` of the check result), and refuses schemas that it can't follow: references that don't resolve within the document by a JSON Pointer fragment (so also references by `$anchor` or to the document's `$id` without a fragment), references and branches inside embedded `$id` resources, and `$dynamicRef`. GALAXY workflows have no binding in profile 0.3.0.
 
 ## Descriptions
 
