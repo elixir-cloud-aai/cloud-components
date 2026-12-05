@@ -67,7 +67,12 @@ export type SubschemaValidator = (pointer: string, value: unknown) => boolean;
  * value against the schema of that output (for runs that didn't complete).
  * Errors point into the outputs object. File references are not checked
  * here (`x-ga4gh-file` is an annotation for JSON Schema). A schema without
- * `outputs`, or an output it doesn't declare, accepts everything.
+ * `outputs`, or an output it doesn't declare, accepts everything: the
+ * declared outputs are the direct properties of `outputs`, as the profile
+ * requires (it forbids `$ref`, applicators and `dependentSchemas` there).
+ * One output is checked against what applies to it alone; rules of the
+ * whole object (e.g. `required`, `propertyNames`) only with the whole
+ * object.
  */
 export type OutputsValidator = (
   value: unknown,
