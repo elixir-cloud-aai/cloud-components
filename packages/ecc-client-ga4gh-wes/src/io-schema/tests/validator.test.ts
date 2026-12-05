@@ -497,6 +497,19 @@ describe("names with '#'", () => {
       true
     );
   });
+
+  it("validates outputs under such names", async () => {
+    const result = await checkIoSchema(document);
+    if (!result.valid || !result.validateOutputs) {
+      throw new Error("The schema wasn't accepted.");
+    }
+    const { validateOutputs } = result;
+    expect(validateOutputs({ "x#y": null }).valid).to.equal(true);
+    expect(validateOutputs(3, "x#y").valid).to.equal(true);
+    const { valid, errors } = validateOutputs("s", "x#y");
+    expect(valid).to.equal(false);
+    expect(errors.map(({ pointer }) => pointer)).to.include("/x#y");
+  });
 });
 
 describe("references in annotation schemas", () => {
