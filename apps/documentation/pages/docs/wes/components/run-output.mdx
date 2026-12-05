@@ -34,6 +34,8 @@ Outputs and schemas are treated as untrusted:
 
 ## Usage
 
+Importing the element defines it, only in browsers and only once (`defineRunOutput()` does the same), so a second copy of the module, for example in another bundle, doesn't throw.
+
 The preview shows the outputs of the IO Schema's demo workflow. The report tries to run a script and load an external image; both are blocked.
 
 <Tabs items={['Preview', 'React', 'HTML']}>

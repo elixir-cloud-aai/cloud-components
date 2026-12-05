@@ -11,7 +11,7 @@ import { withBasePath } from '@/utils/basePath';
 
 export const PROFILE_COMMIT = '2c3dc49ad89f0a556272f160369a2a2d7a21dac3';
 
-const DEMO_RUN =
+export const DEMO_RUN =
   's3://conquest/v1/workflow-runs/9f1c2e4a-5b6d-4e7f-8a9b-0c1d2e3f4a5b/outputs/files/miniwdl-runs/20261113_021212_io_schema_demo/out';
 
 /** Schemas of the outputs (the `properties` of `outputs`). */
