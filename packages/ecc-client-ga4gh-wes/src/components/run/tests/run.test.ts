@@ -410,28 +410,33 @@ describe("ecc-client-ga4gh-wes-run attributes", () => {
     expect(loaded()).to.equal("run-new");
   });
 
-  it("drops the run log of a run ID that was cleared", async () => {
-    const provider = new FakeProvider(runLog("COMPLETE", {}));
-    let releaseOld: ((log: RunLog) => void) | undefined;
-    provider.getRunLog = () =>
-      new Promise<RunLog>((resolve) => {
-        releaseOld = resolve;
+  for (const newProvider of [false, true]) {
+    it(`drops the run log of a run ID that was cleared${
+      newProvider ? " with a new provider" : ""
+    }`, async () => {
+      const provider = new FakeProvider(runLog("COMPLETE", {}));
+      let releaseOld: ((log: RunLog) => void) | undefined;
+      provider.getRunLog = () =>
+        new Promise<RunLog>((resolve) => {
+          releaseOld = resolve;
+        });
+      const el = await fixture<ECCClientGa4ghWesRun>(
+        html`<ecc-client-ga4gh-wes-run
+          .runId=${"run-old"}
+          .provider=${provider}
+        ></ecc-client-ga4gh-wes-run>`
+      );
+      await waitUntil(() => releaseOld !== undefined, "run-old wasn't fetched");
+      el.runId = "";
+      if (newProvider) el.provider = new FakeProvider(runLog("COMPLETE", {}));
+      await el.updateComplete;
+      releaseOld?.({ ...runLog("COMPLETE", {}), run_id: "run-old" });
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
       });
-    const el = await fixture<ECCClientGa4ghWesRun>(
-      html`<ecc-client-ga4gh-wes-run
-        .runId=${"run-old"}
-        .provider=${provider}
-      ></ecc-client-ga4gh-wes-run>`
-    );
-    await waitUntil(() => releaseOld !== undefined, "run-old wasn't fetched");
-    el.runId = "";
-    await el.updateComplete;
-    releaseOld?.({ ...runLog("COMPLETE", {}), run_id: "run-old" });
-    await new Promise((resolve) => {
-      setTimeout(resolve, 50);
+      const state = el as unknown as { run: RunLog | null; error: string };
+      expect(state.run).to.equal(null);
+      expect(state.error).to.equal("Please provide a run ID.");
     });
-    const state = el as unknown as { run: RunLog | null; error: string };
-    expect(state.run).to.equal(null);
-    expect(state.error).to.equal("Please provide a run ID.");
-  });
+  }
 });

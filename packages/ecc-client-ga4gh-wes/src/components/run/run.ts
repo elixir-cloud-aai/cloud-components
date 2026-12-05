@@ -181,6 +181,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
         this._provider = this.provider || null;
         if (this.runId) {
           this.loadRunData();
+        } else {
+          this.invalidateRunLog();
+          this.error = "Please provide a run ID.";
         }
       }
       return;
