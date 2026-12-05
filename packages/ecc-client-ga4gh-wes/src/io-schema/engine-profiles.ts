@@ -115,6 +115,11 @@ const CONQUEST_PATH_PARAMETER: Record<string, string> = {
 export const conquestEngineProfile: EngineProfile = {
   name: "conquest",
   apply(request, { descriptorType, primaryDescriptorUrl }) {
+    if (request.workflow_type !== descriptorType) {
+      throw new Error(
+        `The request's workflow type (${request.workflow_type}) isn't the descriptor type (${descriptorType}).`
+      );
+    }
     const parameter = CONQUEST_PATH_PARAMETER[descriptorType];
     if (!parameter) {
       throw new Error(`Conquest doesn't run ${descriptorType} workflows.`);

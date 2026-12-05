@@ -72,7 +72,7 @@ export interface Field {
 const MAX_DEPTH = 32;
 
 /** Fields that a form describes at most; deeper inputs become JSON */
-const MAX_FIELDS = 1000;
+export const MAX_FIELDS = 1000;
 
 /** State of one walk over the inputs */
 interface Walk {
@@ -100,9 +100,75 @@ function target(document: Schema, ref: string): Schema {
   }
 }
 
+/** Keywords whose tighter value wins when a reference and its schema both have them */
+const LOWER_BOUNDS = [
+  "minimum",
+  "exclusiveMinimum",
+  "minLength",
+  "minItems",
+  "minProperties",
+];
+const UPPER_BOUNDS = [
+  "maximum",
+  "exclusiveMaximum",
+  "maxLength",
+  "maxItems",
+  "maxProperties",
+];
+
 /**
- * A schema with its local `$ref`s merged in: the referenced schema's
- * keywords, overridden by the schema's own (as both apply in 2020-12).
+ * A referenced schema combined with the referencing schema's own keywords,
+ * as both apply in 2020-12: `required` and `allOf` are joined,
+ * `properties` merged, bounds take the tighter value, `enum`s the values
+ * in both; other keywords are the referencing schema's own.
+ */
+function combine(referenced: Schema, own: Schema): Schema {
+  const result: Schema = { ...referenced, ...own };
+  const both = (key: string) => key in referenced && key in own;
+  if (both("required") && Array.isArray(referenced.required)) {
+    const owned = Array.isArray(own.required) ? own.required : [];
+    result.required = [...new Set([...referenced.required, ...owned])];
+  }
+  if (
+    both("allOf") &&
+    Array.isArray(referenced.allOf) &&
+    Array.isArray(own.allOf)
+  ) {
+    result.allOf = [...referenced.allOf, ...own.allOf];
+  }
+  for (const key of ["properties", "patternProperties"]) {
+    const theirs = referenced[key];
+    const ours = own[key];
+    if (isObject(theirs) && isObject(ours)) {
+      result[key] = { ...theirs, ...ours };
+    }
+  }
+  for (const key of [...LOWER_BOUNDS, ...UPPER_BOUNDS]) {
+    if (
+      both(key) &&
+      typeof referenced[key] === "number" &&
+      typeof own[key] === "number"
+    ) {
+      const pick = LOWER_BOUNDS.includes(key) ? Math.max : Math.min;
+      result[key] = pick(referenced[key] as number, own[key] as number);
+    }
+  }
+  if (
+    both("enum") &&
+    Array.isArray(referenced.enum) &&
+    Array.isArray(own.enum)
+  ) {
+    const theirs = referenced.enum.map((value) => JSON.stringify(value));
+    result.enum = own.enum.filter((value) =>
+      theirs.includes(JSON.stringify(value))
+    );
+  }
+  return result;
+}
+
+/**
+ * A schema with its local `$ref`s combined in (see `combine`), for
+ * describing fields; validation uses the schema itself.
  */
 export function resolve(document: Schema, schema: unknown): Schema {
   let current: Schema = isObject(schema) ? schema : {};
@@ -113,7 +179,7 @@ export function resolve(document: Schema, schema: unknown): Schema {
     seen.add(ref);
     const own: Schema = { ...current };
     delete own.$ref;
-    current = { ...target(document, ref), ...own };
+    current = combine(target(document, ref), own);
     if (current.$ref === ref) delete current.$ref;
   }
   return current;
@@ -423,7 +489,17 @@ export function describeProperties(
   walk: Walk = { count: 0 }
 ): Field[] {
   const properties = isObject(schema.properties) ? schema.properties : {};
-  const required = Array.isArray(schema.required) ? schema.required : [];
+  // Required names also come from allOf branches (with or without
+  // properties of their own)
+  const required = [
+    ...(Array.isArray(schema.required) ? schema.required : []),
+    ...(Array.isArray(schema.allOf) ? schema.allOf : []).flatMap((branch) => {
+      const resolved = inResource ? branch : resolve(document, branch);
+      return isObject(resolved) && Array.isArray(resolved.required)
+        ? resolved.required
+        : [];
+    }),
+  ];
   const fields = Object.entries(properties).map(([name, property]) =>
     describeField(
       document,
@@ -497,20 +573,68 @@ export function describeInputs(document: Schema): Field[] {
     delete own.$ref;
     return describeProperties(document, own, [], 0, [], true);
   }
-  return describeProperties(document, inputsSchema(document), []);
+  const schema = inputsSchema(document);
+  const count = Object.keys(
+    isObject(schema.properties) ? schema.properties : {}
+  ).length;
+  if (count > MAX_FIELDS) {
+    // Too many inputs for fields: all of them are edited as one JSON value
+    return [
+      {
+        name: "inputs",
+        path: [],
+        pointer: "",
+        schema,
+        ownSchema: inputs,
+        title: typeof schema.title === "string" ? schema.title : "Inputs",
+        control: "json",
+        type: "object",
+        nullable: false,
+        required: true,
+        children: [],
+      },
+    ];
+  }
+  return describeProperties(document, schema, []);
 }
 
 /**
  * The defaults of a field: its own `default`, else, for an object, the
- * defaults of its fields; `undefined` if none.
+ * defaults of its fields, and, given the document, for a union the default
+ * of its first branch (the one a form shows first); `undefined` if none.
  */
-export function defaultOf(field: Field): unknown {
+export function defaultOf(
+  field: Field,
+  document?: Schema,
+  unions: ReadonlySet<object> = new Set()
+): unknown {
   if ("default" in field.schema) return field.schema.default;
+  if (field.control === "union" && document) {
+    // A first branch that leads back to a union on the way has no default
+    if (unions.has(field.ownSchema) || unions.size >= MAX_DEPTH)
+      return undefined;
+    return defaultOf(
+      // eslint-disable-next-line no-use-before-define
+      describeBranch(document, field, 0),
+      document,
+      new Set(unions).add(field.ownSchema)
+    );
+  }
   if (field.control !== "group") return undefined;
   const value: Record<string, unknown> = {};
   for (const child of withoutSections(field.children)) {
-    const childDefault = defaultOf(child);
-    if (childDefault !== undefined) value[child.name] = childDefault;
+    // The unions on the way go down too, so that a union met again below a
+    // group (e.g. a tree) stops there
+    const childDefault = defaultOf(child, document, unions);
+    if (childDefault !== undefined) {
+      // Own properties, so that a property named __proto__ is kept
+      Object.defineProperty(value, child.name, {
+        value: childDefault,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+    }
   }
   return Object.keys(value).length > 0 ? value : undefined;
 }

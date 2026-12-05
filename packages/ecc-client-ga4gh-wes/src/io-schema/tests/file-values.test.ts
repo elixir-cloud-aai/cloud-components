@@ -1,6 +1,7 @@
 /* eslint-disable import/no-extraneous-dependencies */
 import { expect } from "@open-wc/testing";
 import { fileValueErrors } from "../file-values.js";
+import { checkIoSchema, PROFILE_ID } from "../validator.js";
 
 const FILE = { type: "string", "x-ga4gh-file": { kind: "file" } };
 const BAD = "file:///etc/passwd";
@@ -162,5 +163,169 @@ describe("fileValueErrors", () => {
         document
       )
     ).to.deep.equal(["/a"]);
+  });
+
+  it("checks a string as a file reference unless another branch surely takes it", () => {
+    const document = {
+      $defs: {
+        a: { $ref: "#/$defs/b" },
+        b: { type: "string", pattern: "^z" },
+      },
+    };
+    const schema = {
+      properties: {
+        nested: {
+          anyOf: [FILE, { type: "string", allOf: [{ pattern: "^x" }] }],
+        },
+        chain: { anyOf: [FILE, { $ref: "#/$defs/a" }] },
+        not: { anyOf: [FILE, { type: "string", not: { const: "y" } }] },
+        format: { anyOf: [FILE, { type: "string", format: "date" }] },
+        long: { anyOf: [FILE, { type: "string", maxLength: 3 }] },
+      },
+    };
+    expect(
+      pointers(
+        schema,
+        { nested: BAD, chain: BAD, not: BAD, format: BAD, long: BAD },
+        document
+      )
+    ).to.deep.equal(["/nested", "/chain", "/not", "/format", "/long"]);
+    expect(
+      pointers(schema, { nested: "x:/a", chain: "z:/b", long: "a:b" }, document)
+    ).to.deep.equal([]);
+  });
+
+  it("follows absolute, embedded and anchor references", () => {
+    const document = {
+      $id: "https://example.org/io.json",
+      $defs: {
+        f: FILE,
+        embedded: { $id: "https://example.org/e.json", ...FILE },
+        resource: {
+          $id: "inner/r.json",
+          $defs: { f: FILE },
+          type: "object",
+          properties: { x: { $ref: "#/$defs/f" } },
+        },
+        anchored: { $anchor: "file", ...FILE },
+      },
+    };
+    const schema = {
+      properties: {
+        absolute: { $ref: "https://example.org/io.json#/$defs/f" },
+        embedded: { $ref: "https://example.org/e.json" },
+        relative: { $ref: "inner/r.json" },
+        anchor: { $ref: "#file" },
+      },
+    };
+    expect(
+      pointers(
+        schema,
+        { absolute: BAD, embedded: BAD, relative: { x: BAD }, anchor: BAD },
+        document
+      )
+    ).to.deep.equal(["/absolute", "/embedded", "/relative/x", "/anchor"]);
+  });
+
+  it("finds anchors under names like keywords, dynamic anchors and refs", () => {
+    const check = (inputs: Record<string, unknown>, extra = {}) => {
+      const document = { properties: { inputs }, ...extra };
+      return pointers(inputs, { x: BAD }, document);
+    };
+    expect(
+      check({
+        properties: {
+          default: { $anchor: "f", ...FILE },
+          x: { $ref: "#f" },
+        },
+      })
+    ).to.deep.equal(["/x"]);
+    expect(
+      check(
+        { properties: { x: { $ref: "#f" } } },
+        { $defs: { enum: { $anchor: "f", ...FILE } } }
+      )
+    ).to.deep.equal(["/x"]);
+    expect(
+      check(
+        { properties: { x: { $ref: "#f" } } },
+        { $defs: { f: { $dynamicAnchor: "f", ...FILE } } }
+      )
+    ).to.deep.equal(["/x"]);
+    expect(
+      check(
+        { properties: { x: { $dynamicRef: "#f" } } },
+        { $defs: { f: { $dynamicAnchor: "f", ...FILE } } }
+      )
+    ).to.deep.equal(["/x"]);
+  });
+
+  it("refuses values whose references it can't follow", () => {
+    let deep: Record<string, unknown> = { $anchor: "f", ...FILE };
+    for (let i = 0; i < 80; i += 1) deep = { allOf: [deep] };
+    const document = { $defs: { deep } };
+    const schema = {
+      properties: { x: { $ref: "#f" }, y: { $ref: "#nowhere" } },
+    };
+    expect(pointers(schema, { x: BAD, y: 1 }, document)).to.deep.equal([
+      "/x",
+      "/y",
+    ]);
+    // Without a value there, nothing is refused
+    expect(pointers(schema, {}, document)).to.deep.equal([]);
+  });
+
+  it("checks every schema a $dynamicRef may reach", () => {
+    const document = {
+      $defs: {
+        tree: {
+          $id: "https://example.org/tree.json",
+          $dynamicAnchor: "node",
+          type: "object",
+          properties: {
+            children: { type: "array", items: { $dynamicRef: "#node" } },
+          },
+        },
+        filetree: {
+          $id: "https://example.org/filetree.json",
+          $dynamicAnchor: "node",
+          $ref: "tree.json",
+          properties: { data: FILE },
+        },
+      },
+    };
+    const schema = {
+      properties: { t: { $ref: "https://example.org/filetree.json" } },
+    };
+    expect(
+      pointers(schema, { t: { children: [{ data: BAD }] } }, document)
+    ).to.deep.equal(["/t/children/0/data"]);
+  });
+
+  it("leaves values behind references to schemas known to the validator", async () => {
+    // The meta-schemas are registered by the schema check
+    await checkIoSchema({
+      $schema: PROFILE_ID,
+      type: "object",
+      properties: { inputs: { type: "object" } },
+    });
+    const schema = {
+      properties: {
+        s: { $ref: "https://json-schema.org/draft/2020-12/schema" },
+      },
+    };
+    expect(pointers(schema, { s: { type: "string" } })).to.deep.equal([]);
+    // A string next to a file branch is still checked
+    const union = {
+      properties: {
+        u: {
+          anyOf: [
+            { $ref: "https://json-schema.org/draft/2020-12/schema" },
+            FILE,
+          ],
+        },
+      },
+    };
+    expect(pointers(union, { u: BAD })).to.deep.equal(["/u"]);
   });
 });

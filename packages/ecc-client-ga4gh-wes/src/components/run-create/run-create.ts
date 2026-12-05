@@ -19,6 +19,7 @@ import {
 import type { EngineBinding } from "../../io-schema/bindings.js";
 import type { EngineProfile } from "../../io-schema/engine-profiles.js";
 import { trsDescriptorUrl } from "../../io-schema/trs.js";
+import type { TrsToolVersionRef } from "../../io-schema/trs.js";
 import { DEFAULT_ALLOWED_SCHEMES } from "../../io-schema/files.js";
 import type { IoFormChange } from "../io-form/io-form.js";
 import "@elixir-cloud/design/components/button/index.js";
@@ -30,32 +31,7 @@ import "@elixir-cloud/design/components/separator/index.js";
 import "@elixir-cloud/design/components/collapsible/index.js";
 import "@elixir-cloud/design/components/code/index.js";
 
-/**
- * The TRS tool version that a run in schema mode runs: where the workflow
- * URL and, if the IO schema has none, the descriptor type version come
- * from.
- */
-export interface TrsToolVersionRef {
-  /** Base URL of the TRS API, e.g. `https://trs.example.org/ga4gh/trs/v2` */
-  trsUrl: string;
-  /** `Tool.id` */
-  toolId: string;
-  /** `ToolVersion.id` */
-  versionId: string;
-  /**
-   * Path of the primary descriptor as TRS lists it (see
-   * `findPrimaryDescriptorPath`); else `primary_descriptor_path` of the
-   * schema's `x-ga4gh-workflow`; without either, the URL has no path
-   */
-  primaryDescriptorPath?: string | null;
-  /** `descriptor_type_version` values of the tool version for the type */
-  descriptorTypeVersions?: string[];
-  /**
-   * URL of the primary descriptor at its source (the TRS descriptor's
-   * `url`), for engine profiles that fetch from there
-   */
-  primaryDescriptorUrl?: string;
-}
+export type { TrsToolVersionRef };
 
 /**
  * @summary Component for submitting workflow runs to a WES service
@@ -77,8 +53,10 @@ export interface TrsToolVersionRef {
  * @property {string[]} allowedSchemes - URI schemes that file references
  *   may have in schema mode; default `drs https`.
  *
- * @fires ecc-run-submitted - Fired when a workflow run is successfully submitted
- * @fires ecc-run-create-failed - Fired when run creation fails
+ * @fires ecc-run-submitted - Fired when a workflow run is successfully
+ *   submitted; detail `{ runId: string, request: RunRequest }`
+ * @fires ecc-run-create-failed - Fired when run creation fails; detail
+ *   `{ error: string }`
  */
 export class ECCClientGa4ghWesRunCreate extends LitElement {
   static styles = [
@@ -118,11 +96,28 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   @property({ attribute: false }) ioSchema?: unknown;
   @property({ attribute: false }) trsToolVersion?: TrsToolVersionRef;
   @property({ attribute: false }) engineProfile?: EngineProfile;
-  @property({ attribute: false }) allowedSchemes: string[] = [
-    ...DEFAULT_ALLOWED_SCHEMES,
-  ];
+  @property({ type: Number, attribute: "service-info-timeout" })
+  serviceInfoTimeout = 30000;
+
+  // As on the I/O form: schemes separated by spaces or commas, any case
+  @property({
+    attribute: "allowed-schemes",
+    converter: {
+      fromAttribute: (value: string | null) =>
+        value === null
+          ? [...DEFAULT_ALLOWED_SCHEMES]
+          : value
+              .split(/[\s,]+/)
+              .filter(Boolean)
+              .map((scheme) => scheme.toLowerCase()),
+      toAttribute: (value: string[]) => value.join(" "),
+    },
+  })
+  allowedSchemes: string[] = [...DEFAULT_ALLOWED_SCHEMES];
 
   @state() private serviceInfo: ServiceInfo | null = null;
+  // Whether the last service-info request failed
+  @state() private serviceInfoFailed = false;
   @state() private loading = false;
   @state() private submitting = false;
   @state() private error: string | null = null;
@@ -150,6 +145,33 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   };
 
   private _provider: WesProvider | null = null;
+
+  // Counts service-info requests, so that the answer of a replaced
+  // provider can't overwrite the current one
+  private serviceInfoRequest = 0;
+
+  // Counts changes of what a submission is built from, so that a
+  // submission prepared before a change is neither sent nor resets the
+  // replaced form
+  private submissionContext = 0;
+
+  protected willUpdate(changedProperties: Map<PropertyKey, unknown>): void {
+    // The values of a replaced form must not reach the new workflow: the
+    // run can't be submitted until the form reports its state again
+    if (changedProperties.has("ioSchema")) this.ioChange = null;
+    if (
+      [
+        "ioSchema",
+        "trsToolVersion",
+        "engineProfile",
+        "allowedSchemes",
+        "provider",
+        "baseUrl",
+      ].some((name) => changedProperties.has(name))
+    ) {
+      this.submissionContext += 1;
+    }
+  }
 
   protected async firstUpdated(): Promise<void> {
     if (!this.baseUrl && !this.provider) {
@@ -212,11 +234,32 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   private async loadServiceInfo(): Promise<void> {
     if (!this._provider) return;
 
+    this.serviceInfoRequest += 1;
+    const request = this.serviceInfoRequest;
+    this.serviceInfoFailed = false;
     this.loading = true;
     this.error = null;
 
     try {
-      this.serviceInfo = await this._provider.getServiceInfo();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(
+          () =>
+            reject(
+              new Error(
+                `The service's service-info didn't arrive within ${this.serviceInfoTimeout} ms.`
+              )
+            ),
+          this.serviceInfoTimeout
+        );
+      });
+      const serviceInfo = await Promise.race([
+        this._provider.getServiceInfo(),
+        timeout,
+      ]).finally(() => clearTimeout(timer));
+      if (request !== this.serviceInfoRequest) return;
+      this.serviceInfo = serviceInfo;
+      this.serviceInfoFailed = false;
       const workflowTypes = Object.keys(
         this.serviceInfo.workflow_type_versions
       );
@@ -247,11 +290,15 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         }
       }
     } catch (err) {
+      if (request !== this.serviceInfoRequest) return;
+      // An earlier answer may be of another provider
+      this.serviceInfo = null;
+      this.serviceInfoFailed = true;
       this.error =
         err instanceof Error ? err.message : "Failed to load service info";
       console.error("Failed to load service info:", err);
     } finally {
-      this.loading = false;
+      if (request === this.serviceInfoRequest) this.loading = false;
     }
   }
 
@@ -261,13 +308,25 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
    */
   private schemaRun():
     | { binding: EngineBinding; workflowUrl: string; error: null }
-    | { error: string } {
+    | { error: string; pending?: true } {
     const trs = this.trsToolVersion;
     if (!trs) {
       return {
         error:
           "Schema mode needs the TRS tool version to run (trsToolVersion).",
       };
+    }
+    if (!this.serviceInfo) {
+      // Without it, the workflow's type and version can't be checked
+      return this.serviceInfoFailed
+        ? {
+            error:
+              "The service's service-info couldn't be loaded, so it isn't known whether it runs this workflow.",
+          }
+        : {
+            error: "Loading the workflow types that the service runs...",
+            pending: true,
+          };
     }
     let binding: EngineBinding;
     try {
@@ -278,7 +337,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     if (binding.descriptorTypeVersion === undefined) {
       const offered = trs.descriptorTypeVersions ?? [];
       const supported =
-        this.serviceInfo?.workflow_type_versions?.[binding.descriptorType]
+        this.serviceInfo.workflow_type_versions?.[binding.descriptorType]
           ?.workflow_type_version ?? [];
       const version =
         offered.find((candidate) => supported.includes(candidate)) ??
@@ -291,10 +350,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       }
       binding = { ...binding, descriptorTypeVersion: version };
     }
-    if (this.serviceInfo) {
-      const unsupported = unsupportedBy(this.serviceInfo, binding);
-      if (unsupported) return { error: unsupported };
-    }
+    const unsupported = unsupportedBy(this.serviceInfo, binding);
+    if (unsupported) return { error: unsupported };
     const block = (this.ioSchema as Record<string, unknown>)[
       "x-ga4gh-workflow"
     ] as Record<string, unknown>;
@@ -466,7 +523,11 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       return "Workflow engine parameters must be valid JSON";
     }
 
-    // Tags validation - check for duplicate keys
+    return this.validateTags();
+  }
+
+  /** Why the tags can't be submitted (duplicate keys), or `null`. */
+  private validateTags(): string | null {
     const tagKeys = this.tags
       .filter((tag) => tag.key.trim())
       .map((tag) => tag.key.trim());
@@ -476,7 +537,6 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     if (duplicateKeys.length > 0) {
       return `Duplicate tag keys found: ${duplicateKeys.join(", ")}`;
     }
-
     return null;
   }
 
@@ -496,10 +556,15 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       ) {
         return "Workflow engine parameters must be a JSON object";
       }
+      if (
+        Object.values(parameters).some((value) => typeof value !== "string")
+      ) {
+        return "Workflow engine parameters must be strings";
+      }
     } catch {
       return "Workflow engine parameters must be valid JSON";
     }
-    return null;
+    return this.validateTags();
   }
 
   /**
@@ -511,6 +576,9 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   ): Promise<RunRequest> {
     const run = this.schemaRun();
     if (run.error !== null) throw new Error(run.error);
+    // Taken before the first await, with the schema and the values
+    const { engineProfile } = this;
+    const primaryDescriptorUrl = this.trsToolVersion?.primaryDescriptorUrl;
     const built = await buildRunRequest(
       this.ioSchema,
       this.ioChange?.values ?? {},
@@ -524,15 +592,18 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       ...built,
       workflow_engine_parameters: engineParameters,
     };
-    return this.engineProfile
-      ? this.engineProfile.apply(request, {
+    return engineProfile
+      ? engineProfile.apply(request, {
           descriptorType: run.binding.descriptorType,
-          primaryDescriptorUrl: this.trsToolVersion?.primaryDescriptorUrl,
+          primaryDescriptorUrl,
         })
       : request;
   }
 
   private async handleSubmit(): Promise<void> {
+    // One run per submission, also on a double click before the button
+    // is disabled
+    if (this.submitting) return;
     if (!this._provider) {
       this.error = "No provider available";
       return;
@@ -549,6 +620,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     this.submitting = true;
     this.error = null;
     this.success = null;
+    const context = this.submissionContext;
+    const provider = this._provider;
 
     try {
       // Parse tags from key-value pairs to object
@@ -576,7 +649,12 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
           this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
       };
 
-      const result = await this._provider.runWorkflow(runRequest);
+      if (context !== this.submissionContext) {
+        throw new Error(
+          "The workflow, its inputs or the service changed while the run was prepared; nothing was submitted."
+        );
+      }
+      const result = await provider.runWorkflow(runRequest);
 
       this.success = `Workflow submitted successfully! Run ID: ${result.run_id}`;
 
@@ -592,8 +670,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         })
       );
 
-      // Reset form
-      this.resetForm();
+      // Reset the form, unless it was replaced meanwhile
+      if (context === this.submissionContext) this.resetForm();
     } catch (err) {
       if (err instanceof TranslationError) {
         this.error = `${err.pointer || "/"}: ${err.message}`;
@@ -639,6 +717,13 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     this.success = null;
   }
 
+  /** A pending load as a note, any other problem as an alert. */
+  private static renderRunProblem(run: { error: string; pending?: true }) {
+    return run.pending
+      ? html`<p class="text-sm text-muted-foreground">${run.error}</p>`
+      : html`<div class="error-message" role="alert">${run.error}</div>`;
+  }
+
   private renderSchemaFields() {
     const run = this.schemaRun();
     return html`
@@ -661,7 +746,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
                 </div>
               </dl>
             `
-          : html`<div class="error-message" role="alert">${run.error}</div>`}
+          : ECCClientGa4ghWesRunCreate.renderRunProblem(run)}
         ${keyed(
           this.ioFormKey,
           html`<ecc-client-ga4gh-wes-io-form

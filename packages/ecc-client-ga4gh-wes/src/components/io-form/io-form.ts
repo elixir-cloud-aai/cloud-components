@@ -17,6 +17,7 @@ import {
   emptyValue,
   Field,
   jsonType,
+  MAX_FIELDS,
   resolve,
   typeOf,
   withoutSections,
@@ -73,17 +74,55 @@ const choiceLabel = (value: unknown) =>
 const within = (pointer: string, outer: string) =>
   pointer === outer || pointer.startsWith(`${outer}/`);
 
-/** The bounds and step of a slider. */
+/**
+ * The bounds and step of a slider. The tighter of `minimum` and
+ * `exclusiveMinimum` (and of the maxima) wins; an exclusive bound moves
+ * inward to the next step (`multipleOf`, 1 for integers, else a thousandth
+ * of the range), so that the slider can't reach it.
+ */
 function sliderRange(field: Field): { min: number; max: number; step: string } {
   const { schema } = field;
   const num = (value: unknown) =>
     typeof value === "number" ? value : undefined;
-  const min = num(schema.minimum) ?? num(schema.exclusiveMinimum) ?? 0;
-  const max = num(schema.maximum) ?? num(schema.exclusiveMaximum) ?? 100;
   const multipleOf = num(schema.multipleOf);
-  let step = "any";
-  if (multipleOf !== undefined) step = String(multipleOf);
-  else if (field.type === "integer") step = "1";
+  const unit = multipleOf ?? (field.type === "integer" ? 1 : undefined);
+  const lowIn = num(schema.minimum);
+  const lowEx = num(schema.exclusiveMinimum);
+  const highIn = num(schema.maximum);
+  const highEx = num(schema.exclusiveMaximum);
+  const low = Math.max(lowIn ?? -Infinity, lowEx ?? -Infinity);
+  const high = Math.min(highIn ?? Infinity, highEx ?? Infinity);
+  let min = Number.isFinite(low) ? low : 0;
+  let max = Number.isFinite(high) ? high : 100;
+  const nudge = unit ?? (max - min) / 1000;
+  // Rounded to the decimals of the step, so that steps like 0.1 don't
+  // drift (4.4, not 4.4000000000000004)
+  const decimals = (() => {
+    if (unit === undefined) return 0;
+    const [digits, exponent] = String(unit).split("e");
+    const fraction = digits.split(".")[1]?.length ?? 0;
+    return Math.min(20, Math.max(0, fraction - Number(exponent ?? 0)));
+  })();
+  const at = (k: number) => Number((k * (unit as number)).toFixed(decimals));
+  // The next step beyond a bound, in a direction (+1 or -1); the bound
+  // itself where numbers are too coarse to step past it
+  const beyond = (bound: number, direction: number): number => {
+    const u = unit as number;
+    const k = direction > 0 ? Math.floor(bound / u) : Math.ceil(bound / u);
+    for (const next of [k + direction, k + 2 * direction]) {
+      const value = at(next);
+      if (direction > 0 ? value > bound : value < bound) return value;
+    }
+    return bound;
+  };
+  // An exclusive bound wins over an equal inclusive one
+  if (lowEx !== undefined && lowEx === low) {
+    min = unit === undefined ? low + nudge : beyond(low, 1);
+  }
+  if (highEx !== undefined && highEx === high) {
+    max = unit === undefined ? high - nudge : beyond(high, -1);
+  }
+  const step = unit === undefined ? "any" : String(unit);
   return { min, max, step };
 }
 
@@ -233,7 +272,25 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       return;
     }
     this.status = "checking";
-    const result = await checkIoSchema(this.schema);
+    let result: Awaited<ReturnType<typeof checkIoSchema>>;
+    try {
+      result = await checkIoSchema(this.schema);
+    } catch (error) {
+      // A validator set by the app may fail instead of reporting errors
+      result = {
+        valid: false,
+        errors: [
+          {
+            pointer: "",
+            keyword: "",
+            schemaPointer: "",
+            message: `The schema couldn't be checked: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          },
+        ],
+      };
+    }
     if (check !== this.checks) return;
     if (!result.valid) {
       this.status = "invalid";
@@ -255,7 +312,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
   private defaults(): Record<string, unknown> {
     let values: unknown = {};
     for (const field of withoutSections(this.fields)) {
-      const value = defaultOf(field);
+      const value = defaultOf(field, this.document);
       if (value !== undefined) values = setAt(values, field.path, value);
     }
     // Defaults of file references that the checks refuse aren't prefilled
@@ -765,6 +822,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             data-pointer=${field.pointer}
             .checked=${value === true}
             ?invalid=${invalid}
+            ?disabled=${field.nullable && value === null}
             @ecc-input-changed=${(e: CustomEvent) =>
               this.setValue(field, Boolean(e.detail.checked))}
           ></ecc-utils-design-checkbox>
@@ -783,8 +841,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           type="text"
           inputmode=${field.type === "integer" ? "numeric" : "decimal"}
           .label=${field.title}
-          .value=${raw ?? (value === undefined ? "" : String(value))}
+          .value=${raw ??
+          (value === undefined || value === null ? "" : String(value))}
           ?invalid=${invalid}
+          ?disabled=${field.nullable && value === null}
           @ecc-input-changed=${(e: CustomEvent) => {
             const text = String(e.detail.value);
             this.setRaw(field, text);
@@ -798,7 +858,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           "date",
           String(value ?? ""),
           invalid,
-          (text) => (text === "" ? undefined : text)
+          (text) => (text === "" ? undefined : text),
+          field.nullable && value === null
         );
       case "time":
         return this.renderInput(
@@ -807,7 +868,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           "time",
           typeof value === "string" ? toTimeInput(value) : "",
           invalid,
-          (text) => fromTimeInput(text, new Date())
+          (text) => fromTimeInput(text, new Date()),
+          field.nullable && value === null
         );
       case "datetime":
         return this.renderInput(
@@ -816,12 +878,16 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           "datetime-local",
           typeof value === "string" ? toDateTimeInput(value) : "",
           invalid,
-          fromDateTimeInput
+          fromDateTimeInput,
+          field.nullable && value === null
         );
       case "json":
         return this.renderJson(field, id, value, raw, invalid);
       case "list":
-        return this.renderList(field, messages);
+        // Too many items for fields: the list is edited as JSON
+        return Array.isArray(value) && value.length > MAX_FIELDS
+          ? this.renderJson(field, id, value, raw, invalid)
+          : this.renderList(field, messages);
       case "union":
         return this.renderUnion(field, id, messages);
       case "textarea":
@@ -832,7 +898,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           .label=${field.title}
           .value=${textOf(value)}
           ?invalid=${invalid}
-          ?disabled=${value === null}
+          ?disabled=${field.nullable && value === null}
           @ecc-input-changed=${(e: CustomEvent) => {
             const text = String(e.detail.value);
             this.setValue(field, text === "" ? undefined : text);
@@ -856,7 +922,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             .label=${field.title}
             .value=${typeof value === "string" ? value : "#000000"}
             ?invalid=${invalid}
-            ?disabled=${value === null}
+            ?disabled=${field.nullable && value === null}
             @ecc-input-changed=${(e: CustomEvent) =>
               this.setValue(field, String(e.detail.value).toLowerCase())}
           ></ecc-utils-design-input>
@@ -874,6 +940,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           .value=${raw ??
           (Array.isArray(value) ? value.map((v) => String(v)).join("\n") : "")}
           ?invalid=${invalid}
+          ?disabled=${field.nullable && value === null}
           @ecc-input-changed=${(e: CustomEvent) => {
             const text = String(e.detail.value);
             this.setRaw(field, text);
@@ -891,7 +958,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           "text",
           textOf(value),
           invalid,
-          (text) => (text === "" ? undefined : text)
+          (text) => (text === "" ? undefined : text),
+          field.nullable && value === null
         );
     }
   }
@@ -902,7 +970,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
     type: string,
     shown: string,
     invalid: boolean,
-    parse: (text: string) => unknown
+    parse: (text: string) => unknown,
+    disabled = false
   ) {
     return html`<ecc-utils-design-input
       id=${id}
@@ -911,6 +980,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       .label=${field.title}
       .value=${shown}
       ?invalid=${invalid}
+      ?disabled=${disabled}
       @ecc-input-changed=${(e: CustomEvent) =>
         this.setValue(field, parse(String(e.detail.value)))}
     ></ecc-utils-design-input>`;
@@ -942,9 +1012,10 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       placeholder=${placeholder}
       .value=${textOf(value)}
       ?invalid=${invalid}
-      ?disabled=${value === null}
+      ?disabled=${field.nullable && value === null}
       @ecc-input-changed=${(e: CustomEvent) => {
-        const text = String(e.detail.value).trim();
+        // Kept as entered, so that the checks refuse surrounding spaces
+        const text = String(e.detail.value);
         this.setValue(field, text === "" ? undefined : text);
       }}
     ></ecc-utils-design-input>`;
@@ -965,7 +1036,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
             class="mt-6 rounded-md border border-border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50"
             aria-label=${`Remove ${item.title} of ${field.title}`}
             data-remove
-            ?disabled=${!canRemove}
+            ?disabled=${!canRemove || (field.nullable && list === null)}
             @click=${() => this.removeItem(field, list, i)}
           >
             Remove
@@ -977,7 +1048,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         class="rounded-md border border-border px-3 py-1 text-xs hover:bg-muted disabled:opacity-50"
         data-add
         aria-label=${`Add an item to ${field.title}`}
-        ?disabled=${!canAdd}
+        ?disabled=${!canAdd || (field.nullable && list === null)}
         @click=${() => {
           const current = Array.isArray(list) ? list : [];
           const item = describeItem(this.document, field, current.length);
@@ -1048,7 +1119,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         .label=${field.title}
         .value=${typeof value === "number" ? String(value) : String(min)}
         ?invalid=${invalid}
-        ?disabled=${value === null}
+        ?disabled=${field.nullable && value === null}
         @ecc-input-changed=${(e: CustomEvent) =>
           this.setValue(field, parseNumber(String(e.detail.value)))}
       ></ecc-utils-design-input>
@@ -1079,6 +1150,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       data-pointer=${field.pointer}
       .value=${chosen}
       ?invalid=${invalid}
+      ?disabled=${field.nullable && value === null}
       @ecc-input-changed=${(e: CustomEvent) => {
         const indexes = (e.detail.value as string[]).map(Number);
         const values = choices.filter((_, i) => indexes.includes(i));
@@ -1112,7 +1184,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
         "text",
         textOf(value),
         invalid,
-        (text) => (text === "" ? undefined : text)
+        (text) => (text === "" ? undefined : text),
+        field.nullable && value === null
       )}
       <div
         class="flex flex-wrap gap-1"
@@ -1124,7 +1197,8 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
           (example) =>
             html`<button
               type="button"
-              class="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted"
+              class="rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
+              ?disabled=${field.nullable && value === null}
               @click=${() => this.setValue(field, example)}
             >
               ${example}
@@ -1195,6 +1269,7 @@ export class ECCClientGa4ghWesIoForm extends LitElement {
       .value=${raw ??
       (value === undefined ? "" : JSON.stringify(value, null, 2))}
       ?invalid=${invalid}
+      ?disabled=${field.nullable && value === null}
       @ecc-input-changed=${(e: CustomEvent) => {
         const text = String(e.detail.value);
         this.setRaw(field, text);

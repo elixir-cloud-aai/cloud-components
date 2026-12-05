@@ -53,6 +53,15 @@ describe("conquestEngineProfile", () => {
     });
   });
 
+  it("refuses a context of another type than the request", () => {
+    expect(() =>
+      conquestEngineProfile.apply(request("SMK"), {
+        descriptorType: "NFL",
+        primaryDescriptorUrl: `https://raw.githubusercontent.com/org/repo/${SHA}/main.nf`,
+      })
+    ).to.throw("workflow type");
+  });
+
   it("refuses what Conquest can't run", () => {
     const refused: [string, string | undefined][] = [
       ["CWL", `https://raw.githubusercontent.com/org/repo/${SHA}/main.cwl`],

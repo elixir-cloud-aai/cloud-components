@@ -410,6 +410,193 @@ describe("decidingLocations and validateAt", () => {
   });
 });
 
+describe("names with '#'", () => {
+  const nullable = { anyOf: [{ type: "null" }, { type: "integer" }] };
+  const document = ioSchema(
+    {
+      properties: {
+        "in#1": nullable,
+        "rec#": {
+          type: "object",
+          properties: {
+            "a#b": { oneOf: [{ type: "string" }, { type: "integer" }] },
+            "c#d": { if: { type: "string" }, then: { minLength: 2 } },
+            "e#f": { type: "array", contains: { const: 1 } },
+          },
+        },
+        ref: { $ref: "#/$defs/x%23y" },
+      },
+    },
+    {
+      $defs: {
+        "x#y": { type: "integer", $anchor: "own" },
+        "unused#": { type: "string" },
+        taken: { $anchor: "ecc-location-1", type: "string" },
+        "z#": { $ref: "#/$defs/x%23y" },
+      },
+    }
+  );
+  document.properties = {
+    ...(document.properties as Record<string, unknown>),
+    outputs: { type: "object", properties: { "x#y": nullable } },
+  };
+
+  it("accepts the schema and leaves it unchanged", async () => {
+    const before = JSON.stringify(document);
+    const result = await checkIoSchema(document);
+    expect(result.errors).to.deep.equal([]);
+    expect(JSON.stringify(document)).to.equal(before);
+  });
+
+  it("validates values under such names", async () => {
+    const result = await checkIoSchema(document);
+    if (!result.valid) throw new Error(JSON.stringify(result.errors));
+    const { validateInputs } = result;
+    const ok = {
+      "in#1": null,
+      "rec#": { "a#b": "s", "c#d": "ab", "e#f": [2, 1] },
+      ref: 2,
+    };
+    expect(validateInputs(ok).valid).to.equal(true);
+    const bad = {
+      "in#1": "x",
+      "rec#": { "a#b": true, "c#d": "a", "e#f": [2] },
+      ref: "y",
+    };
+    const pointers = validateInputs(bad).errors.map(({ pointer }) => pointer);
+    expect(pointers).to.include.members([
+      "/in#1",
+      "/rec#/a#b",
+      "/rec#/c#d",
+      "/rec#/e#f",
+      "/ref",
+    ]);
+    expect(
+      validateInputs({ ref: "y" }).errors.find(
+        ({ pointer }) => pointer === "/ref"
+      )
+    ).to.include({ schemaPointer: "/$defs/x#y" });
+  });
+
+  it("validates at deciding locations under such names", async () => {
+    const result = await checkIoSchema(document);
+    if (!result.valid) throw new Error(JSON.stringify(result.errors));
+    const at = (pointer: string, value: unknown) =>
+      result.validateAt?.(pointer, value);
+    const inputs = "/properties/inputs/properties";
+    expect(at(`${inputs}/in#1/anyOf/1`, 3)).to.equal(true);
+    expect(at(`${inputs}/in#1/anyOf/1`, "x")).to.equal(false);
+    const rec = `${inputs}/rec#/properties`;
+    expect(at(`${rec}/a#b/oneOf/0`, "s")).to.equal(true);
+    expect(at(`${rec}/a#b/oneOf/0`, 1)).to.equal(false);
+    expect(at(`${rec}/c#d/if`, "s")).to.equal(true);
+    expect(at(`${rec}/c#d/if`, 1)).to.equal(false);
+    expect(at(`${rec}/e#f/contains`, 1)).to.equal(true);
+    expect(at(`${rec}/e#f/contains`, 2)).to.equal(false);
+    expect(at("/properties/outputs/properties/x#y/anyOf/0", null)).to.equal(
+      true
+    );
+  });
+});
+
+describe("references in annotation schemas", () => {
+  const withContent = (ref: string) =>
+    ioSchema(
+      {
+        properties: {
+          config: {
+            type: "string",
+            contentMediaType: "application/json",
+            contentSchema: { $ref: ref },
+          },
+        },
+      },
+      { $defs: { config: { type: "object" } } }
+    );
+
+  it("must resolve in contentSchema", async () => {
+    expect((await checkIoSchema(withContent("#/$defs/config"))).valid).to.equal(
+      true
+    );
+    expect(
+      (await checkIoSchema(withContent("#/$defs/missing"))).valid
+    ).to.equal(false);
+  });
+
+  it("are found inside embedded resources", async () => {
+    const tabular = {
+      $schema: PROFILE_ID,
+      type: "object",
+      properties: {
+        inputs: {
+          $id: "https://example.org/embedded-inputs.json",
+          type: "object",
+          properties: {
+            t: {
+              type: "string",
+              "x-ga4gh-file": { kind: "file" },
+              "x-ga4gh-tabular-schema": { type: "object" },
+            },
+            c: {
+              type: "string",
+              contentMediaType: "application/json",
+              contentSchema: { type: "object" },
+            },
+          },
+        },
+      },
+    };
+    const result = await checkIoSchema(tabular);
+    expect(result.errors).to.deep.equal([]);
+    expect(result.valid).to.equal(true);
+    const inDefs = ioSchema(
+      { properties: { x: { $ref: "#/$defs/d" } } },
+      {
+        $defs: {
+          d: {
+            $id: "https://example.org/embedded-def.json",
+            type: "string",
+            contentMediaType: "application/json",
+            contentSchema: { type: "object" },
+          },
+        },
+      }
+    );
+    expect((await checkIoSchema(inDefs)).valid).to.equal(true);
+  });
+
+  it("are found under names with '#', and refer to such names", async () => {
+    const named = ioSchema({
+      properties: {
+        "a#b": {
+          type: "string",
+          contentMediaType: "application/json",
+          contentSchema: { type: "object" },
+        },
+      },
+    });
+    expect((await checkIoSchema(named)).errors).to.deep.equal([]);
+    const referring = ioSchema(
+      {
+        properties: {
+          c: {
+            type: "string",
+            contentMediaType: "application/json",
+            contentSchema: { $ref: "#/$defs/a%23b" },
+          },
+          t: {
+            type: "string",
+            "x-ga4gh-file": { kind: "file" },
+            "x-ga4gh-tabular-schema": { $ref: "#/$defs/a%23b" },
+          },
+        },
+      },
+      { $defs: { "a#b": { type: "object" } } }
+    );
+    expect((await checkIoSchema(referring)).errors).to.deep.equal([]);
+  });
+});
+
 describe("validateOutputs", () => {
   const PROFILE = PROFILE_SCHEMA.$id as string;
   const withOutputs = {
