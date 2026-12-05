@@ -117,10 +117,24 @@ const directive = (keys: Iterable<string>): string | undefined => {
   return undefined;
 };
 
-/** The first part of a value that isn't JSON, depth first, or `null`. */
+/** The deepest nesting of values that is translated. */
+const MAX_VALUE_DEPTH = 64;
+
+/**
+ * The first part of a value that isn't JSON, depth first, or `null`.
+ *
+ * @throws {TranslationError} If values are nested more than
+ *   `MAX_VALUE_DEPTH` levels deep (so that no later walk overflows).
+ */
 function nonJson(value: unknown): Path | null {
   const ancestors = new Set<object>();
   const visit = (item: unknown, path: Path): Path | null => {
+    if (path.length > MAX_VALUE_DEPTH) {
+      throw new TranslationError(
+        `The values are nested more than ${MAX_VALUE_DEPTH} levels deep.`,
+        path
+      );
+    }
     if (item === null || ["string", "boolean"].includes(typeof item)) {
       return null;
     }

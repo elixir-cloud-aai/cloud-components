@@ -234,6 +234,16 @@ describe("toWorkflowParams", () => {
     expect((error as TranslationError).path).to.deep.equal(["list", 1]);
   });
 
+  it("rejects values nested too deeply, without overflowing", async () => {
+    const schema = ioSchema({ properties: { deep: {} } });
+    let deep: unknown = "leaf";
+    for (let i = 0; i < 20000; i += 1) deep = [deep];
+    const error = await rejection(toWorkflowParams(schema, { deep }));
+    expect(error).to.be.instanceOf(TranslationError);
+    expect((error as Error).message).to.contain("nested");
+    expect((error as TranslationError).path.length).to.be.greaterThan(64);
+  });
+
   it("rejects different parameter names for one input", async () => {
     const schema = ioSchema({
       properties: {
