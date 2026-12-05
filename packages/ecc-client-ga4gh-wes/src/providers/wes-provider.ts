@@ -44,8 +44,6 @@ export interface TaskLog extends Log {
   system_logs?: string[];
   /** The task's URI at a TES service, if it ran there */
   tes_uri?: string;
-  /** Additional information about the task */
-  tags?: Record<string, string>;
 }
 
 /** A page of a run's tasks (`GET /runs/{run_id}/tasks`, WES 1.1) */
