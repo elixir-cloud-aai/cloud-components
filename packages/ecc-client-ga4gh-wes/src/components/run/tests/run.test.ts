@@ -511,6 +511,18 @@ describe("ecc-client-ga4gh-wes-run tasks", () => {
     expect(tasks(el).map((task) => task.dataset.task)).to.deep.equal(["align"]);
   });
 
+  it("drops the tasks of a run ID that was cleared", async () => {
+    const log = {
+      ...runLog("COMPLETE", {}),
+      task_logs: [{ name: "align", exit_code: 0 }],
+    } as unknown as RunLog;
+    const el = await renderTasks(new FakeProvider(log));
+    el.runId = "";
+    await el.updateComplete;
+    const state = el as unknown as { tasks: unknown[] };
+    expect(state.tasks).to.deep.equal([]);
+  });
+
   it("lists the tasks from task_logs_url by page", async () => {
     const provider = new TaskProvider(byUrl(), {
       "": {
