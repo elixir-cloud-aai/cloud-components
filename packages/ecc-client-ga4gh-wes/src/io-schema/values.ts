@@ -7,9 +7,6 @@
 /** A path of property names and array indexes into the values. */
 export type Path = readonly (string | number)[];
 
-/** Keys that would set the prototype of the plain objects built here */
-const UNSAFE_KEYS = ["__proto__"];
-
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -30,7 +27,8 @@ export function getAt(values: unknown, path: Path): unknown {
 /**
  * A copy of the values with the value at a path set; `undefined` leaves it
  * out (an array item is removed), and objects that become empty on the way
- * are left out too. `__proto__` is ignored.
+ * are left out too, except list items, which stay, empty. Keys are set as
+ * own properties, so `__proto__` is an input like any other.
  */
 export function setAt(
   values: unknown,
@@ -40,18 +38,31 @@ export function setAt(
 ): unknown {
   if (path.length === 0) return value;
   const [key, ...rest] = path;
-  if (typeof key === "string" && UNSAFE_KEYS.includes(key)) return values;
   if (typeof key === "number") {
     const array = Array.isArray(values) ? [...values] : [];
     const item = setAt(array[key], rest, value, true);
-    if (item === undefined) array.splice(key, 1);
-    else array[key] = item;
+    if (item !== undefined) array[key] = item;
+    else if (rest.length === 0) array.splice(key, 1);
+    // The item itself stays, empty, so that later items don't shift
+    else array[key] = typeof rest[0] === "number" ? [] : {};
     return array;
   }
   const object: Record<string, unknown> = isObject(values) ? { ...values } : {};
-  const item = setAt(object[key], rest, value, true);
+  const item = setAt(
+    own(object, key) ? object[key] : undefined,
+    rest,
+    value,
+    true
+  );
   if (item === undefined) delete object[key];
-  else object[key] = item;
+  else {
+    Object.defineProperty(object, key, {
+      value: item,
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  }
   if (Object.keys(object).length === 0 && nested && value === undefined) {
     return undefined;
   }

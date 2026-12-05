@@ -89,6 +89,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
   /** Number of the latest normalisation, to drop results of older ones */
   private normalisations = 0;
 
+  /** Number of the latest run log request, to drop answers to older ones */
+  private runLogRequests = 0;
+
   @state() private run: RunLog | null = null;
   @state() private loading = false;
   @state() private error: string | null = null;
@@ -181,6 +184,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // Handle provider changes
     if (changedProperties.has("provider")) {
       if (!this.provider && !this.baseUrl) {
+        this.invalidateRunLog();
         this.error =
           "Please provide either a base URL for the WES API or a custom provider.";
         return;
@@ -190,6 +194,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
         this._provider = this.provider || null;
         if (this.runId) {
           this.loadRunData();
+        } else {
+          this.invalidateRunLog();
+          this.error = "Please provide a run ID.";
         }
       }
       return;
@@ -198,6 +205,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // Handle baseUrl changes
     if (changedProperties.has("baseUrl") && !this.provider) {
       if (!this.baseUrl) {
+        this.invalidateRunLog();
         this.error =
           "Please provide either a base URL for the WES API or a custom provider.";
         return;
@@ -212,11 +220,24 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // Handle runId changes
     if (changedProperties.has("runId") && this._provider) {
       if (!this.runId) {
+        this.invalidateRunLog();
         this.error = "Please provide a run ID.";
         return;
       }
       this.loadRunData();
     }
+  }
+
+  /**
+   * Drops the run shown and the answer of any pending run log request,
+   * e.g. when the run ID or the provider is cleared.
+   */
+  private invalidateRunLog(): void {
+    this.runLogRequests += 1;
+    this.run = null;
+    this.loading = false;
+    this.logContents = {};
+    this.resetTasks();
   }
 
   private initializeProvider(): void {
@@ -230,8 +251,14 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   private async loadRunData(): Promise<void> {
-    if (!this._provider || !this.runId) return;
+    if (!this._provider || !this.runId) {
+      this.invalidateRunLog();
+      return;
+    }
 
+    this.runLogRequests += 1;
+    const request = this.runLogRequests;
+    const current = () => request === this.runLogRequests;
     this.loading = true;
     this.error = null;
     this.run = null;
@@ -240,6 +267,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
 
     try {
       const runLog = await this._provider.getRunLog(this.runId);
+      // A newer request (another run ID or provider) supersedes this one
+      if (!current()) return;
       this.run = runLog;
       if (runLog.task_logs && runLog.task_logs.length > 0) {
         this.tasks = runLog.task_logs;
@@ -257,6 +286,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
         )
       );
     } catch (err) {
+      if (!current()) return;
       this.error =
         err instanceof Error ? err.message : "Failed to load run details";
       // eslint-disable-next-line no-console
@@ -265,7 +295,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
         breakPoint: "ECCClientGa4ghWesRun.loadRunData",
       });
     } finally {
-      this.loading = false;
+      if (current()) this.loading = false;
     }
   }
 

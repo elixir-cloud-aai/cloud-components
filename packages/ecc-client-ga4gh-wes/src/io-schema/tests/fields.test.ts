@@ -6,6 +6,7 @@ import {
   controlOf,
   defaultOf,
   describeInputs,
+  MAX_FIELDS,
   resolve,
   typeOf,
   withoutSections,
@@ -74,6 +75,41 @@ describe("resolve", () => {
     expect(
       resolve(document, { $ref: "#/$defs/a", title: "own" })
     ).to.deep.equal({ type: "integer", title: "own", minimum: 1 });
+  });
+
+  it("combines keywords that both the reference and the schema have", () => {
+    const document = {
+      $defs: {
+        o: {
+          type: "object",
+          required: ["a"],
+          properties: { a: { type: "integer" } },
+          allOf: [{ title: "x" }],
+        },
+        n: { type: "integer", minimum: 0, maximum: 5, enum: [1, 2, 3] },
+      },
+    };
+    expect(
+      resolve(document, {
+        $ref: "#/$defs/o",
+        required: ["b"],
+        properties: { b: { type: "string" } },
+        allOf: [{ title: "y" }],
+      })
+    ).to.deep.equal({
+      type: "object",
+      required: ["a", "b"],
+      properties: { a: { type: "integer" }, b: { type: "string" } },
+      allOf: [{ title: "x" }, { title: "y" }],
+    });
+    expect(
+      resolve(document, {
+        $ref: "#/$defs/n",
+        minimum: 2,
+        maximum: 9,
+        enum: [2, 3, 4],
+      })
+    ).to.deep.equal({ type: "integer", minimum: 2, maximum: 5, enum: [2, 3] });
   });
 
   it("stops at cycles and missing targets", () => {
@@ -300,6 +336,18 @@ describe("describeInputs (limits)", () => {
     expect([...allFields(fields)].length).to.be.at.most(1060);
   });
 
+  it("edits inputs with too many properties as JSON", () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: MAX_FIELDS + 1 }, (_, i) => [
+        `p${i}`,
+        { type: "string" },
+      ])
+    );
+    const fields = describeInputs(doc({ properties }));
+    expect(fields.length).to.equal(1);
+    expect(fields[0]).to.include({ control: "json", pointer: "" });
+  });
+
   it("doesn't follow references inside embedded resources", () => {
     const fields = describeInputs({
       type: "object",
@@ -372,5 +420,94 @@ describe("describeInputs (allOf sections)", () => {
       doc({ allOf: [{ $ref: "#/$defs/l0" }] }, { $defs })
     );
     expect([...allFields(fields)].length).to.be.at.most(1100);
+  });
+});
+
+describe("required inputs and union defaults", () => {
+  it("takes required names from allOf branches without properties", () => {
+    const fields = describeInputs(
+      doc(
+        {
+          properties: { a: { type: "string" }, b: { type: "string" } },
+          allOf: [{ required: ["a"] }, { $ref: "#/$defs/r" }],
+        },
+        { $defs: { r: { required: ["b"] } } }
+      )
+    );
+    expect(fields.map((field) => [field.name, field.required])).to.deep.equal([
+      ["a", true],
+      ["b", true],
+    ]);
+  });
+
+  it("gives a union without a default the default of its first branch", () => {
+    const document = doc(
+      {
+        properties: {
+          u: { anyOf: [{ $ref: "#/$defs/n" }, { type: "string" }] },
+          own: {
+            anyOf: [{ type: "integer", default: 3 }, { type: "string" }],
+            default: "x",
+          },
+        },
+      },
+      { $defs: { n: { type: "integer", default: 7 } } }
+    );
+    const [u, own] = describeInputs(document);
+    expect(defaultOf(u, document)).to.equal(7);
+    expect(defaultOf(u)).to.equal(undefined);
+    expect(defaultOf(own, document)).to.equal("x");
+  });
+
+  it("stops at unions whose first branch refers to the union", () => {
+    const document = doc(
+      { properties: { u: { $ref: "#/$defs/u" } } },
+      { $defs: { u: { anyOf: [{ $ref: "#/$defs/u" }, { type: "string" }] } } }
+    );
+    const [u] = describeInputs(document);
+    expect(defaultOf(u, document)).to.equal(undefined);
+  });
+
+  it("finds defaults of recursive unions with several recursive children fast", () => {
+    const document = doc(
+      { properties: { t: { $ref: "#/$defs/node" } } },
+      {
+        $defs: {
+          node: {
+            anyOf: [
+              {
+                type: "object",
+                properties: {
+                  l: { $ref: "#/$defs/node" },
+                  r: { $ref: "#/$defs/node" },
+                },
+              },
+              { type: "null" },
+            ],
+          },
+        },
+      }
+    );
+    const start = Date.now();
+    expect(defaultOf(describeInputs(document)[0], document)).to.equal(
+      undefined
+    );
+    expect(Date.now() - start).to.be.below(1000);
+  });
+
+  it("keeps the default of a property named __proto__", () => {
+    const document = doc({
+      properties: {
+        g: {
+          type: "object",
+          properties: JSON.parse(
+            '{"__proto__": {"type": "string", "default": "x"}, "b": {"type": "integer", "default": 2}}'
+          ),
+        },
+      },
+    });
+    const value = defaultOf(describeInputs(document)[0], document);
+    expect(JSON.stringify(value)).to.equal('{"__proto__":"x","b":2}');
+    expect(Object.getPrototypeOf(value)).to.equal(Object.prototype);
   });
 });

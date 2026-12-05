@@ -151,6 +151,8 @@ This preview uses a provider that returns a run of the profile's demo workflow (
 | `outputProvider` | `WesOutputProvider`       | `undefined` | Fetches output files for viewers and returns download URLs (see [Run Output](./run-output)) |
 | `allowedSchemes` | `string[]`                | `['drs', 'https']` | URI schemes of outputs that may be fetched or downloaded               |
 
+The run ID can also be set with the `run-id` attribute (earlier versions read it from `runid`, which no longer works). `ioSchema`, `outputOptions`, `outputProvider` and `allowedSchemes` are properties only, without attributes; when `allowedSchemes` is unset, outputs use `['drs', 'https']`. The preview above adds `s3` because its provider resolves `s3` URIs: add a scheme only if your `outputProvider` handles it safely.
+
 ## Events
 
 | Event Name             | React Event Name        | Detail Type                    | Description                                    |

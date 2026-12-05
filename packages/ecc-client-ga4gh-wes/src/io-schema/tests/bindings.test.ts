@@ -215,6 +215,45 @@ describe("toWorkflowParams", () => {
     expect(
       await toWorkflowParams(schema, { list: ["drs://a/b", "plain"] })
     ).to.deep.equal({ list: ["drs://a/b", "plain"] });
+    const other = ioSchema({
+      properties: {
+        list: {
+          type: "array",
+          contains: {
+            type: "string",
+            pattern: "^[a-z]+:",
+            "x-ga4gh-file": { kind: "file", schemes: ["drs"] },
+          },
+        },
+      },
+    });
+    const error = await rejection(
+      toWorkflowParams(other, { list: ["drs://a/b", "https://a/b"] })
+    );
+    expect(error).to.be.instanceOf(TranslationError);
+    expect((error as TranslationError).path).to.deep.equal(["list", 1]);
+  });
+
+  it("rejects values nested too deeply, without overflowing", async () => {
+    const schema = ioSchema({ properties: { deep: {} } });
+    let deep: unknown = "leaf";
+    for (let i = 0; i < 20000; i += 1) deep = [deep];
+    const error = await rejection(toWorkflowParams(schema, { deep }));
+    expect(error).to.be.instanceOf(TranslationError);
+    expect((error as Error).message).to.contain("nested");
+    expect((error as TranslationError).path.length).to.be.greaterThan(64);
+  });
+
+  it("rejects different parameter names for one input", async () => {
+    const schema = ioSchema({
+      properties: {
+        a: { type: "string", "x-ga4gh-parameter": { name: "x" } },
+      },
+      allOf: [{ properties: { a: { "x-ga4gh-parameter": { name: "y" } } } }],
+    });
+    const error = await rejection(toWorkflowParams(schema, { a: "v" }));
+    expect(error).to.be.instanceOf(TranslationError);
+    expect((error as TranslationError).path).to.deep.equal(["a"]);
   });
 
   it("rejects file references of different kinds at one value", async () => {
@@ -312,7 +351,8 @@ describe("toWorkflowParams", () => {
     const error = await rejection(
       toWorkflowParams(schema, {}, { allowedSchemes: ["https", "file"] })
     );
-    expect(error).to.be.instanceOf(Error);
+    expect(error).to.be.instanceOf(TranslationError);
+    expect((error as Error).message).to.contain("forbidden schemes: file");
   });
 
   it("rejects schemas that aren't valid IO schemas", async () => {

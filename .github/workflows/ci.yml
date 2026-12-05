@@ -1,4 +1,5 @@
-# Everything that must pass on pull requests and pushes to `dev`: the pull
+# Everything that must pass on pull requests and pushes to `dev` and to
+# `feat/io-schema` (collects the #444 I/O Schema work until review): the pull
 # request title, conflict markers, linting (includes the build) with the
 # tests of the scripts and the validation of the citation metadata,
 # and tests on all supported Node.js versions, with coverage reported to
@@ -13,10 +14,10 @@ name: CI
 
 on:
   push:
-    branches: [dev]
+    branches: [dev, feat/io-schema]
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    branches: [dev]
+    branches: [dev, feat/io-schema]
 
 permissions:
   contents: read
