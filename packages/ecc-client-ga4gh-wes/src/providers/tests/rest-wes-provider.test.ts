@@ -99,6 +99,43 @@ describe("RestWesProvider", () => {
     expect(page.next_page_token).to.equal("p2");
   });
 
+  it("lists tasks without a query when no page is given", async () => {
+    fetchStub.callsFake(
+      async () =>
+        new Response(JSON.stringify({ task_logs: [] }), { status: 200 })
+    );
+    await new RestWesProvider(BASE_URL).listRunTasks("run-1");
+    expect(fetchStub.firstCall.args[0]).to.equal(
+      `${BASE_URL}/runs/run-1/tasks`
+    );
+  });
+
+  it("reports a task listing that fails", async () => {
+    fetchStub.callsFake(
+      async () => new Response("{}", { status: 500, statusText: "Oops" })
+    );
+    let error: unknown;
+    try {
+      await new RestWesProvider(BASE_URL).listRunTasks("run-1");
+    } catch (err) {
+      error = err;
+    }
+    expect(error).to.be.instanceOf(Error);
+  });
+
+  it("fetches logs with a base URL relative to the page", async () => {
+    fetchStub.callsFake(async () => new Response("hello", { status: 200 }));
+    const text = await new TokenWesProvider("/ga4gh/wes/v1").getLog(
+      "logs/run-1/stdout"
+    );
+    expect(text).to.equal("hello");
+    expect(fetchStub.firstCall.args[0]).to.equal(
+      new URL("/ga4gh/wes/v1/logs/run-1/stdout", window.location.href).href
+    );
+    const headers = new Headers(fetchStub.firstCall.args[1]?.headers);
+    expect(headers.get("Authorization")).to.equal("Bearer test-token");
+  });
+
   it("fetches logs on the service's origin with its fetch", async () => {
     fetchStub.callsFake(async () => new Response("hello", { status: 200 }));
     const text = await new TokenWesProvider(BASE_URL).getLog(

@@ -273,7 +273,11 @@ export class ECCClientGa4ghWesRun extends LitElement {
       if (runLog.task_logs && runLog.task_logs.length > 0) {
         this.tasks = runLog.task_logs;
       } else if (runLog.task_logs_url) {
-        this.loadTasks();
+        // Not awaited: the run shows while its tasks load. Pages of an
+        // earlier run are dropped by `taskListings`, which resetTasks()
+        // bumps, as `runLogRequests` drops run logs of earlier requests
+        // eslint-disable-next-line no-void
+        void this.loadTasks();
       }
       this.dispatchEvent(
         new CustomEvent<EccRunLogChangedEvent["detail"]>(
@@ -310,7 +314,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
   /** Lists the next page of the run's tasks (WES 1.1 `task_logs_url`). */
   private async loadTasks(pageToken?: string): Promise<void> {
     const provider = this._provider;
-    if (!provider || !this.run) return;
+    // One page at a time: a second click before the button is disabled
+    // would list the same page again
+    if (!provider || !this.run || this.tasksLoading) return;
     if (!provider.listRunTasks) {
       this.tasksNotice =
         "The run lists its tasks at task_logs_url, but this provider can't list them (listRunTasks).";
@@ -700,6 +706,12 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   private async fetchLogUrlToCache(url: string, key: string): Promise<void> {
+    // Keys are positions (e.g. `task_logs-0-stdout`): a log of an earlier
+    // run or task listing must not fill the same key of the current one
+    const { runLogRequests, taskListings } = this;
+    const current = () =>
+      runLogRequests === this.runLogRequests &&
+      taskListings === this.taskListings;
     try {
       let text: string;
       if (this._provider?.getLog) {
@@ -712,8 +724,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
         }
         text = await response.text();
       }
+      if (!current()) return;
       this.logContents = { ...this.logContents, [key]: text };
     } catch (err) {
+      if (!current()) return;
       this.logContents = {
         ...this.logContents,
         [key]: `Error loading log: ${

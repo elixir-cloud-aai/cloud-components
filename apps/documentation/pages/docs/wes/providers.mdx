@@ -171,7 +171,7 @@ listRunTasks(runId: string, pageSize?: number, pageToken?: string): Promise<Task
 
 ### getLog()
 
-Fetches the text of a log URL (`stdout`, `stderr`). Optional in the interface; without it, components fetch logs without credentials. `RestWesProvider` fetches URLs on its base URL's origin through its `fetch` (so a subclass's `Authorization` header goes along), other origins without credentials, and refuses URLs that aren't HTTP(S).
+Fetches the text of a log URL (`stdout`, `stderr`). Optional in the interface; without it, components fetch logs without credentials. `RestWesProvider` fetches URLs on its base URL's origin through its `fetch` (so a subclass's `Authorization` header goes along), other origins without credentials, and refuses URLs that aren't HTTP(S). A relative base URL is resolved against the page. Redirects are followed: browsers drop `Authorization` and cookies when a redirect leaves the origin, but not other headers, so a subclass that adds its own header (e.g. `X-Api-Key`) should send it only where it belongs, or override `getLog()`.
 
 ```typescript
 getLog(url: string): Promise<string>

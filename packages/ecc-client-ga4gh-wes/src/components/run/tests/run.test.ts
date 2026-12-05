@@ -523,6 +523,97 @@ describe("ecc-client-ga4gh-wes-run tasks", () => {
     expect(state.tasks).to.deep.equal([]);
   });
 
+  it("drops a task page of an earlier run ID", async () => {
+    let releaseOld: ((page: TaskListResponse) => void) | undefined;
+    const provider = new TaskProvider(byUrl(), {
+      "": { task_logs: [{ id: "new", name: "new" }] },
+    });
+    const listPage = provider.listRunTasks.bind(provider);
+    provider.listRunTasks = (runId: string, size?: number, token?: string) =>
+      releaseOld === undefined
+        ? new Promise<TaskListResponse>((resolve) => {
+            releaseOld = resolve;
+          })
+        : listPage(runId, size, token);
+    const el = await fixture<ECCClientGa4ghWesRun>(
+      html`<ecc-client-ga4gh-wes-run
+        .runId=${"run-7"}
+        .provider=${provider}
+      ></ecc-client-ga4gh-wes-run>`
+    );
+    await waitUntil(() => releaseOld !== undefined, "no task listing");
+    el.runId = "run-8";
+    await waitUntil(
+      () => tasks(el).length === 1,
+      "run-8's tasks weren't shown"
+    );
+    releaseOld?.({ task_logs: [{ id: "old", name: "old" }] });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(tasks(el).map((task) => task.dataset.task)).to.deep.equal(["new"]);
+  });
+
+  it("asks for the next task page once while it loads", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": { task_logs: [{ id: "t1", name: "align" }], next_page_token: "p2" },
+      p2: { task_logs: [{ id: "t2", name: "count" }] },
+    });
+    const el = await renderTasks(provider);
+    const more = el.shadowRoot?.querySelector<HTMLElement>("[data-load-more]");
+    more?.click();
+    more?.click();
+    await waitUntil(() => tasks(el).length === 2, "no second page");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(provider.calls).to.deep.equal([undefined, "p2"]);
+    expect(tasks(el)).to.have.length(2);
+  });
+
+  it("drops a log of an earlier run ID", async () => {
+    const log = (id: string) =>
+      ({
+        ...runLog("COMPLETE", {}),
+        run_id: id,
+        run_log: { stdout: `https://wes.example.org/logs/${id}` },
+      } as unknown as RunLog);
+    const provider = new TaskProvider(log("run-7"), {});
+    provider.getRunLog = async (id: string) => log(id);
+    let releaseOld: ((text: string) => void) | undefined;
+    provider.getLog = (url: string) =>
+      url.endsWith("run-7")
+        ? new Promise<string>((resolve) => {
+            releaseOld = resolve;
+          })
+        : Promise.resolve("log of run-8");
+    const el = await fixture<ECCClientGa4ghWesRun>(
+      html`<ecc-client-ga4gh-wes-run
+        .runId=${"run-7"}
+        .provider=${provider}
+      ></ecc-client-ga4gh-wes-run>`
+    );
+    const contents = () =>
+      Object.values(
+        (el as unknown as { logContents: Record<string, string> }).logContents
+      );
+    await waitUntil(
+      () => releaseOld !== undefined,
+      "run-7's log wasn't fetched"
+    );
+    el.runId = "run-8";
+    await waitUntil(
+      () => contents().includes("log of run-8"),
+      "run-8's log wasn't fetched"
+    );
+    releaseOld?.("log of run-7");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(contents()).to.include("log of run-8");
+    expect(contents()).to.not.include("log of run-7");
+  });
+
   it("lists the tasks from task_logs_url by page", async () => {
     const provider = new TaskProvider(byUrl(), {
       "": {

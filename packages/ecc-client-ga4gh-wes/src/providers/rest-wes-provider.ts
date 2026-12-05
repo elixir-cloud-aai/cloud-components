@@ -150,11 +150,14 @@ export class RestWesProvider implements WesProvider {
    * origins are fetched without credentials. Only http(s) URLs are fetched.
    */
   async getLog(url: string): Promise<string> {
-    const target = new URL(url, `${this.baseUrl}/`);
+    // A relative base URL (e.g. behind a same-origin proxy) is relative to
+    // the page
+    const base = new URL(`${this.baseUrl}/`, globalThis.location?.href);
+    const target = new URL(url, base);
     if (target.protocol !== "https:" && target.protocol !== "http:") {
       throw new Error(`Logs are fetched only over HTTP(S): ${url}`);
     }
-    const sameOrigin = target.origin === new URL(this.baseUrl).origin;
+    const sameOrigin = target.origin === base.origin;
     const response = sameOrigin
       ? await this.fetch(target.href)
       : await fetch(target.href, { credentials: "omit" });
