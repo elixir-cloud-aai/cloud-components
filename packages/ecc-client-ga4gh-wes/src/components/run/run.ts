@@ -7,6 +7,7 @@ import {
   RunLog,
   State,
   Log,
+  TaskLog,
 } from "../../providers/wes-provider.js";
 import type { EccRunLogChangedEvent } from "../../events/ecc-run-log-changed.js";
 import { RestWesProvider } from "../../providers/rest-wes-provider.js";
@@ -26,6 +27,9 @@ import "@elixir-cloud/design/components/tabs/index.js";
 import "@elixir-cloud/design/components/separator/index.js";
 import "@elixir-cloud/design/components/code/index.js";
 import "@elixir-cloud/design/components/collapsible/index.js";
+
+/** Tasks per page when listing them from `task_logs_url` */
+const TASK_PAGE_SIZE = 50;
 
 /**
  * @summary Displays details of a single workflow run.
@@ -92,6 +96,21 @@ export class ECCClientGa4ghWesRun extends LitElement {
   @state() private loading = false;
   @state() private error: string | null = null;
   @state() private logContents: Record<string, string> = {};
+  // The run's tasks: inline `task_logs`, or the pages listed so far from
+  // `task_logs_url` (WES 1.1)
+  @state() private tasks: TaskLog[] = [];
+  @state() private tasksNextPage?: string;
+  @state() private tasksLoading = false;
+  @state() private tasksNotice?: string;
+  // The page token of a listing that failed, to offer a retry (`null`:
+  // the first page)
+  @state() private tasksRetry?: string | null;
+  // Positions of the tasks whose details are open: logs are fetched only
+  // for open tasks, not for every task of a page
+  @state() private openTasks: ReadonlySet<number> = new Set();
+
+  // Number of the latest task listing, to drop pages of an earlier run
+  private taskListings = 0;
 
   private _provider: WesProvider | null = null;
 
@@ -223,6 +242,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
     this.runLogRequests += 1;
     this.run = null;
     this.loading = false;
+    this.logContents = {};
+    this.resetTasks();
   }
 
   private initializeProvider(): void {
@@ -248,12 +269,22 @@ export class ECCClientGa4ghWesRun extends LitElement {
     this.error = null;
     this.run = null;
     this.logContents = {};
+    this.resetTasks();
 
     try {
       const runLog = await this._provider.getRunLog(this.runId);
       // A newer request (another run ID or provider) supersedes this one
       if (!current()) return;
       this.run = runLog;
+      if (runLog.task_logs && runLog.task_logs.length > 0) {
+        this.tasks = runLog.task_logs;
+      } else if (runLog.task_logs_url) {
+        // Not awaited: the run shows while its tasks load. Pages of an
+        // earlier run are dropped by `taskListings`, which resetTasks()
+        // bumps, as `runLogRequests` drops run logs of earlier requests
+        // eslint-disable-next-line no-void
+        void this.loadTasks();
+      }
       this.dispatchEvent(
         new CustomEvent<EccRunLogChangedEvent["detail"]>(
           "ecc-run-log-changed",
@@ -275,6 +306,51 @@ export class ECCClientGa4ghWesRun extends LitElement {
       });
     } finally {
       if (current()) this.loading = false;
+    }
+  }
+
+  private resetTasks(): void {
+    this.taskListings += 1;
+    this.tasks = [];
+    this.tasksNextPage = undefined;
+    this.tasksLoading = false;
+    this.tasksNotice = undefined;
+    this.tasksRetry = undefined;
+    this.openTasks = new Set();
+  }
+
+  /** Lists the next page of the run's tasks (WES 1.1 `task_logs_url`). */
+  private async loadTasks(pageToken?: string): Promise<void> {
+    const provider = this._provider;
+    // One page at a time: a second click before the button is disabled
+    // would list the same page again
+    if (!provider || !this.run || this.tasksLoading) return;
+    if (!provider.listRunTasks) {
+      this.tasksNotice =
+        "The run lists its tasks at task_logs_url, but this provider can't list them (listRunTasks).";
+      return;
+    }
+    const listing = this.taskListings;
+    this.tasksLoading = true;
+    this.tasksNotice = undefined;
+    this.tasksRetry = undefined;
+    try {
+      const page = await provider.listRunTasks(
+        this.run.run_id,
+        TASK_PAGE_SIZE,
+        pageToken
+      );
+      if (listing !== this.taskListings) return;
+      this.tasks = [...this.tasks, ...(page.task_logs ?? [])];
+      this.tasksNextPage = page.next_page_token || undefined;
+    } catch (err) {
+      if (listing !== this.taskListings) return;
+      this.tasksNotice = `The run's tasks couldn't be listed: ${
+        err instanceof Error ? err.message : String(err)
+      }`;
+      this.tasksRetry = pageToken ?? null;
+    } finally {
+      if (listing === this.taskListings) this.tasksLoading = false;
     }
   }
 
@@ -640,14 +716,28 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   private async fetchLogUrlToCache(url: string, key: string): Promise<void> {
+    // Keys are positions (e.g. `task_logs-0-stdout`): a log of an earlier
+    // run or task listing must not fill the same key of the current one
+    const { runLogRequests, taskListings } = this;
+    const current = () =>
+      runLogRequests === this.runLogRequests &&
+      taskListings === this.taskListings;
     try {
-      const response = await fetch(url);
-      if (!response.ok) {
-        throw new Error(response.statusText || "Failed to fetch log");
+      let text: string;
+      if (this._provider?.getLog) {
+        // E.g. with the service's authorization for its own log URLs
+        text = await this._provider.getLog(url);
+      } else {
+        const response = await fetch(url, { credentials: "omit" });
+        if (!response.ok) {
+          throw new Error(response.statusText || "Failed to fetch log");
+        }
+        text = await response.text();
       }
-      const text = await response.text();
+      if (!current()) return;
       this.logContents = { ...this.logContents, [key]: text };
     } catch (err) {
+      if (!current()) return;
       this.logContents = {
         ...this.logContents,
         [key]: `Error loading log: ${
@@ -655,6 +745,59 @@ export class ECCClientGa4ghWesRun extends LitElement {
         }`,
       };
     }
+  }
+
+  /** A hint for a log value that isn't a URL (WES gives URLs). */
+  private static renderLogHint(value: string | undefined) {
+    return value && !ECCClientGa4ghWesRun.isProbablyUrl(value)
+      ? html`<p class="text-xs text-muted-foreground" data-log-hint>
+          The service gave this log as text, not as a URL; it is shown as given.
+        </p>`
+      : nothing;
+  }
+
+  /** Task details beyond those of a log: ID, TES task, system logs. */
+  private static renderTaskDetails(task: TaskLog) {
+    const tesUri = task.tes_uri;
+    return html`
+      <dl class="flex flex-col gap-2 text-sm mb-4">
+        ${task.id
+          ? html`<div class="flex flex-row gap-2 w-full justify-between">
+              <dt class="text-muted-foreground">Task ID</dt>
+              <dd>${task.id}</dd>
+            </div>`
+          : nothing}
+        ${tesUri
+          ? html`<div class="flex flex-row gap-2 w-full justify-between">
+              <dt class="text-muted-foreground">TES task</dt>
+              <dd class="break-all">
+                ${ECCClientGa4ghWesRun.isProbablyUrl(tesUri)
+                  ? html`<a
+                      data-tes-uri
+                      href=${tesUri}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="text-primary hover:underline"
+                      >${tesUri}</a
+                    >`
+                  : tesUri}
+              </dd>
+            </div>`
+          : nothing}
+      </dl>
+      ${task.system_logs && task.system_logs.length > 0
+        ? html`<div class="flex flex-col gap-2 mb-4">
+            <div class="font-bold text-base">System Logs</div>
+            <ecc-utils-design-code
+              data-system-logs
+              value=${task.system_logs.join("\n")}
+              extension="log"
+              class="part:h-[150px]"
+              disabled
+            ></ecc-utils-design-code>
+          </div>`
+        : nothing}
+    `;
   }
 
   private renderLog(log: Log, keyPrefix: string) {
@@ -729,9 +872,11 @@ export class ECCClientGa4ghWesRun extends LitElement {
         <div class="flex flex-col gap-3">
           <div class="font-bold text-base">Output Logs</div>
           <div class="flex flex-col gap-3">
+            ${ECCClientGa4ghWesRun.renderLogHint(log.stdout)}
             <div>
               <h4 class="font-medium mb-2">Standard Output</h4>
               <ecc-utils-design-code
+                data-stdout
                 value=${stdoutValue}
                 extension="log"
                 class="part:h-[300px]"
@@ -739,9 +884,11 @@ export class ECCClientGa4ghWesRun extends LitElement {
               ></ecc-utils-design-code>
             </div>
 
+            ${ECCClientGa4ghWesRun.renderLogHint(log.stderr)}
             <div>
               <h4 class="font-medium mb-2">Standard Error</h4>
               <ecc-utils-design-code
+                data-stderr
                 value=${stderrValue}
                 extension="log"
                 class="part:h-[300px]"
@@ -772,27 +919,39 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   private renderTaskLogsTab() {
-    if (!this.run || !this.run.task_logs || this.run.task_logs.length === 0) {
-      return html`
-        <div class="mt-4">
-          <ecc-utils-design-card>
-            <ecc-utils-design-card-content>
-              <p class="text-muted-foreground">No task logs available.</p>
-            </ecc-utils-design-card-content>
-          </ecc-utils-design-card>
-        </div>
-      `;
-    }
     return html`
       <div class="mt-4 space-y-2">
-        ${this.run.task_logs.map(
-          (taskLog, index) => html`
-            <ecc-utils-design-collapsible>
+        ${this.tasks.length === 0 && !this.tasksNotice
+          ? html`<ecc-utils-design-card>
+              <ecc-utils-design-card-content>
+                ${this.tasksLoading
+                  ? html`<p class="text-muted-foreground" data-tasks-loading>
+                      Loading the tasks...
+                    </p>`
+                  : html`<p class="text-muted-foreground" data-tasks-empty>
+                      No task logs available.
+                    </p>`}
+              </ecc-utils-design-card-content>
+            </ecc-utils-design-card>`
+          : nothing}
+        ${this.tasks.map((task, index) => {
+          const label = task.name || task.id || `Task ${index + 1}`;
+          const open = this.openTasks.has(index);
+          // Keys by position: pages are appended, so positions stay
+          return html`
+            <ecc-utils-design-collapsible
+              data-task=${label}
+              @ecc-collapsible-toggled=${(
+                event: CustomEvent<{
+                  open: boolean;
+                }>
+              ) => this.toggleTask(index, event.detail.open)}
+            >
               <ecc-utils-design-collapsible-trigger class="part:w-full">
                 <div
                   class="flex items-center justify-between font-medium p-2 border rounded-md"
                 >
-                  <span>${taskLog.name || `Task ${index + 1}`}</span>
+                  <span>${label}</span>
                   <span class="text-sm text-muted-foreground"
                     >Click to expand</span
                   >
@@ -800,14 +959,48 @@ export class ECCClientGa4ghWesRun extends LitElement {
               </ecc-utils-design-collapsible-trigger>
               <ecc-utils-design-collapsible-content>
                 <div class="p-4 border border-t-0 rounded-b-md">
-                  ${this.renderLog(taskLog, `task_logs-${index}`)}
+                  ${ECCClientGa4ghWesRun.renderTaskDetails(task)}
+                  ${open ? this.renderLog(task, `task_logs-${index}`) : nothing}
                 </div>
               </ecc-utils-design-collapsible-content>
             </ecc-utils-design-collapsible>
-          `
-        )}
+          `;
+        })}
+        ${this.tasksNotice
+          ? html`<p class="text-sm text-destructive" data-tasks-notice>
+              ${this.tasksNotice}
+            </p>`
+          : nothing}
+        ${this.tasksRetry !== undefined
+          ? html`<ecc-utils-design-button
+              variant="outline"
+              data-tasks-retry
+              ?disabled=${this.tasksLoading}
+              @click=${() => this.loadTasks(this.tasksRetry ?? undefined)}
+              >Try again</ecc-utils-design-button
+            >`
+          : nothing}
+        ${this.tasksNextPage
+          ? html`<ecc-utils-design-button
+              variant="outline"
+              data-load-more
+              ?disabled=${this.tasksLoading}
+              @click=${() => this.loadTasks(this.tasksNextPage)}
+              >${this.tasksLoading
+                ? "Loading..."
+                : "Load more tasks"}</ecc-utils-design-button
+            >`
+          : nothing}
       </div>
     `;
+  }
+
+  /** Records whether a task's details are open (its logs load then). */
+  private toggleTask(index: number, open: boolean): void {
+    const openTasks = new Set(this.openTasks);
+    if (open) openTasks.add(index);
+    else openTasks.delete(index);
+    this.openTasks = openTasks;
   }
 
   private renderRawOutputs() {
@@ -1021,7 +1214,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   private hasTaskLogs(): boolean {
-    return !!(this.run && this.run.task_logs && this.run.task_logs.length > 0);
+    return (
+      this.tasks.length > 0 ||
+      !!(this.run && this.run.task_logs_url && !this.run.task_logs?.length)
+    );
   }
 
   render() {

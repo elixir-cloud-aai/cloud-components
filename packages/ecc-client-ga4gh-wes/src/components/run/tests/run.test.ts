@@ -1,8 +1,13 @@
 /* eslint-disable import/no-extraneous-dependencies */
+/* eslint-disable no-script-url -- tests that script URLs aren't links */
 import { expect, fixture, html, waitUntil } from "@open-wc/testing";
 import "../index.js";
 import type { ECCClientGa4ghWesRun } from "../run.js";
-import type { RunLog, WesProvider } from "../../../providers/wes-provider.js";
+import type {
+  RunLog,
+  TaskListResponse,
+  WesProvider,
+} from "../../../providers/wes-provider.js";
 import type { ECCClientGa4ghWesRunOutput } from "../../run-output/run-output.js";
 import { PROFILE_ID } from "../../../io-schema/validator.js";
 
@@ -439,4 +444,322 @@ describe("ecc-client-ga4gh-wes-run attributes", () => {
       expect(state.error).to.equal("Please provide a run ID.");
     });
   }
+});
+
+/** A provider that lists tasks by page and serves logs. */
+class TaskProvider extends FakeProvider {
+  pages: Record<string, TaskListResponse>;
+
+  calls: (string | undefined)[] = [];
+
+  logs: string[] = [];
+
+  constructor(log: RunLog, pages: Record<string, TaskListResponse>) {
+    super(log);
+    this.pages = pages;
+  }
+
+  async listRunTasks(_runId: string, _pageSize?: number, pageToken?: string) {
+    this.calls.push(pageToken);
+    const page = this.pages[pageToken ?? ""];
+    if (!page) throw new Error("no such page");
+    return page;
+  }
+
+  async getLog(url: string) {
+    this.logs.push(url);
+    return `log of ${url}`;
+  }
+}
+
+/** A run that lists its tasks only by URL (WES 1.1). */
+const byUrl = (): RunLog =>
+  ({
+    ...runLog("COMPLETE", {}),
+    task_logs: null,
+    task_logs_url: "https://wes.example.org/ga4gh/wes/v1/runs/run-7/tasks",
+  } as unknown as RunLog);
+
+async function renderTasks(
+  provider: WesProvider
+): Promise<ECCClientGa4ghWesRun> {
+  const el = await fixture<ECCClientGa4ghWesRun>(
+    html`<ecc-client-ga4gh-wes-run
+      .runId=${"run-7"}
+      .provider=${provider}
+    ></ecc-client-ga4gh-wes-run>`
+  );
+  await waitUntil(
+    () =>
+      el.shadowRoot?.querySelector(
+        "[data-task], [data-tasks-notice], [data-tasks-empty]"
+      ) && !el.shadowRoot?.querySelector("[data-tasks-loading]"),
+    "the tasks weren't shown",
+    { timeout: 5000 }
+  );
+  return el;
+}
+
+const tasks = (el: ECCClientGa4ghWesRun) => [
+  ...(el.shadowRoot?.querySelectorAll<HTMLElement>("[data-task]") ?? []),
+];
+
+describe("ecc-client-ga4gh-wes-run tasks", () => {
+  it("shows inline task logs", async () => {
+    const log = {
+      ...runLog("COMPLETE", {}),
+      task_logs: [{ name: "align", exit_code: 0 }],
+    } as unknown as RunLog;
+    const el = await renderTasks(new FakeProvider(log));
+    expect(tasks(el).map((task) => task.dataset.task)).to.deep.equal(["align"]);
+  });
+
+  it("drops the tasks of a run ID that was cleared", async () => {
+    const log = {
+      ...runLog("COMPLETE", {}),
+      task_logs: [{ name: "align", exit_code: 0 }],
+    } as unknown as RunLog;
+    const el = await renderTasks(new FakeProvider(log));
+    el.runId = "";
+    await el.updateComplete;
+    const state = el as unknown as { tasks: unknown[] };
+    expect(state.tasks).to.deep.equal([]);
+  });
+
+  it("drops a task page of an earlier run ID", async () => {
+    let releaseOld: ((page: TaskListResponse) => void) | undefined;
+    const provider = new TaskProvider(byUrl(), {
+      "": { task_logs: [{ id: "new", name: "new" }] },
+    });
+    const listPage = provider.listRunTasks.bind(provider);
+    provider.listRunTasks = (runId: string, size?: number, token?: string) =>
+      releaseOld === undefined
+        ? new Promise<TaskListResponse>((resolve) => {
+            releaseOld = resolve;
+          })
+        : listPage(runId, size, token);
+    const el = await fixture<ECCClientGa4ghWesRun>(
+      html`<ecc-client-ga4gh-wes-run
+        .runId=${"run-7"}
+        .provider=${provider}
+      ></ecc-client-ga4gh-wes-run>`
+    );
+    await waitUntil(() => releaseOld !== undefined, "no task listing");
+    el.runId = "run-8";
+    await waitUntil(
+      () => tasks(el).length === 1,
+      "run-8's tasks weren't shown"
+    );
+    releaseOld?.({ task_logs: [{ id: "old", name: "old" }] });
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(tasks(el).map((task) => task.dataset.task)).to.deep.equal(["new"]);
+  });
+
+  it("asks for the next task page once while it loads", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": { task_logs: [{ id: "t1", name: "align" }], next_page_token: "p2" },
+      p2: { task_logs: [{ id: "t2", name: "count" }] },
+    });
+    const el = await renderTasks(provider);
+    const more = el.shadowRoot?.querySelector<HTMLElement>("[data-load-more]");
+    more?.click();
+    more?.click();
+    await waitUntil(() => tasks(el).length === 2, "no second page");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(provider.calls).to.deep.equal([undefined, "p2"]);
+    expect(tasks(el)).to.have.length(2);
+  });
+
+  it("drops a log of an earlier run ID", async () => {
+    const log = (id: string) =>
+      ({
+        ...runLog("COMPLETE", {}),
+        run_id: id,
+        run_log: { stdout: `https://wes.example.org/logs/${id}` },
+      } as unknown as RunLog);
+    const provider = new TaskProvider(log("run-7"), {});
+    provider.getRunLog = async (id: string) => log(id);
+    let releaseOld: ((text: string) => void) | undefined;
+    provider.getLog = (url: string) =>
+      url.endsWith("run-7")
+        ? new Promise<string>((resolve) => {
+            releaseOld = resolve;
+          })
+        : Promise.resolve("log of run-8");
+    const el = await fixture<ECCClientGa4ghWesRun>(
+      html`<ecc-client-ga4gh-wes-run
+        .runId=${"run-7"}
+        .provider=${provider}
+      ></ecc-client-ga4gh-wes-run>`
+    );
+    const contents = () =>
+      Object.values(
+        (el as unknown as { logContents: Record<string, string> }).logContents
+      );
+    await waitUntil(
+      () => releaseOld !== undefined,
+      "run-7's log wasn't fetched"
+    );
+    el.runId = "run-8";
+    await waitUntil(
+      () => contents().includes("log of run-8"),
+      "run-8's log wasn't fetched"
+    );
+    releaseOld?.("log of run-7");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(contents()).to.include("log of run-8");
+    expect(contents()).to.not.include("log of run-7");
+  });
+
+  it("lists the tasks from task_logs_url by page", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": {
+        task_logs: [
+          {
+            id: "t1",
+            name: "align",
+            exit_code: 0,
+            system_logs: ["pulled image"],
+            tes_uri: "https://tes.example.org/ga4gh/tes/v1/tasks/abc",
+          },
+        ],
+        next_page_token: "p2",
+      },
+      p2: { task_logs: [{ id: "t2", name: "count", exit_code: 1 }] },
+    });
+    const el = await renderTasks(provider);
+    expect(tasks(el)).to.have.length(1);
+    const [first] = tasks(el);
+    expect(
+      first.querySelector<HTMLElement & { value: string }>("[data-system-logs]")
+        ?.value
+    ).to.equal("pulled image");
+    const link = first.querySelector<HTMLAnchorElement>("a[data-tes-uri]");
+    expect(link?.href).to.equal(
+      "https://tes.example.org/ga4gh/tes/v1/tasks/abc"
+    );
+    const more = el.shadowRoot?.querySelector<HTMLElement>("[data-load-more]");
+    expect(more).to.not.equal(null);
+    more?.click();
+    await waitUntil(() => tasks(el).length === 2, "no second page");
+    expect(tasks(el).map((task) => task.dataset.task)).to.deep.equal([
+      "align",
+      "count",
+    ]);
+    expect(provider.calls).to.deep.equal([undefined, "p2"]);
+    expect(el.shadowRoot?.querySelector("[data-load-more]")).to.equal(null);
+  });
+
+  it("shows a TES URI that isn't a web address as text", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": {
+        task_logs: [
+          { id: "t1", name: "align", tes_uri: "javascript:alert(1)" },
+        ],
+      },
+    });
+    const el = await renderTasks(provider);
+    const [first] = tasks(el);
+    expect(first.querySelector("a[data-tes-uri]")).to.equal(null);
+    expect(first.textContent).to.contain("javascript:alert(1)");
+  });
+
+  it("says when the provider can't list tasks", async () => {
+    const el = await renderTasks(new FakeProvider(byUrl()));
+    expect(
+      el.shadowRoot?.querySelector("[data-tasks-notice]")?.textContent
+    ).to.contain("can't list");
+  });
+
+  it("reports tasks that can't be listed", async () => {
+    const el = await renderTasks(new TaskProvider(byUrl(), {}));
+    expect(
+      el.shadowRoot?.querySelector("[data-tasks-notice]")?.textContent
+    ).to.contain("no such page");
+  });
+
+  it("fetches log URLs through the provider", async () => {
+    const provider = new TaskProvider(
+      {
+        ...runLog("COMPLETE", {}),
+        run_log: { stdout: "https://wes.example.org/logs/run-7/stdout" },
+      } as unknown as RunLog,
+      {}
+    );
+    const el = await fixture<ECCClientGa4ghWesRun>(
+      html`<ecc-client-ga4gh-wes-run
+        .runId=${"run-7"}
+        .provider=${provider}
+      ></ecc-client-ga4gh-wes-run>`
+    );
+    await waitUntil(() => provider.logs.length > 0, "no log fetched");
+    expect(provider.logs).to.deep.equal([
+      "https://wes.example.org/logs/run-7/stdout",
+    ]);
+    await el.updateComplete;
+  });
+
+  it("shows log values that aren't URLs as text, with a hint", async () => {
+    const el = await fixture<ECCClientGa4ghWesRun>(
+      html`<ecc-client-ga4gh-wes-run
+        .runId=${"run-7"}
+        .provider=${new FakeProvider({
+          ...runLog("COMPLETE", {}),
+          run_log: { stdout: "plain text" },
+        } as unknown as RunLog)}
+      ></ecc-client-ga4gh-wes-run>`
+    );
+    await waitUntil(
+      () => el.shadowRoot?.querySelector("[data-log-hint]"),
+      "no hint"
+    );
+    expect(
+      el.shadowRoot?.querySelector<HTMLElement & { value: string }>(
+        "[data-stdout]"
+      )?.value
+    ).to.equal("plain text");
+  });
+
+  it("offers a retry when the task listing fails", async () => {
+    const provider = new TaskProvider(byUrl(), {});
+    const el = await renderTasks(provider);
+    provider.pages[""] = { task_logs: [{ id: "t1", name: "align" }] };
+    el.shadowRoot?.querySelector<HTMLElement>("[data-tasks-retry]")?.click();
+    await waitUntil(() => tasks(el).length === 1, "the retry listed nothing");
+    expect(el.shadowRoot?.querySelector("[data-tasks-notice]")).to.equal(null);
+  });
+
+  it("offers the next page after an empty page", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": { task_logs: [], next_page_token: "p2" },
+      p2: { task_logs: [{ id: "t2", name: "count" }] },
+    });
+    const el = await renderTasks(provider);
+    el.shadowRoot?.querySelector<HTMLElement>("[data-load-more]")?.click();
+    await waitUntil(() => tasks(el).length === 1, "no second page");
+  });
+
+  it("fetches a task's logs only when it is opened", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": {
+        task_logs: [
+          { id: "t1", name: "align", stdout: "https://wes.example.org/l/1" },
+        ],
+      },
+    });
+    const el = await renderTasks(provider);
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(provider.logs).to.deep.equal([]);
+    (tasks(el)[0] as HTMLElement & { toggleOpen(): void }).toggleOpen();
+    await waitUntil(() => provider.logs.length > 0, "no log fetched");
+    expect(provider.logs).to.deep.equal(["https://wes.example.org/l/1"]);
+  });
 });

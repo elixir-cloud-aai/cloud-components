@@ -23,6 +23,14 @@ export interface WesProvider {
   getRunLog(runId: string): Promise<RunLog>;
   getRunStatus(runId: string): Promise<RunStatus>;
   cancelRun(runId: string): Promise<RunId>;
+
+  // Optional (WES 1.1 task listing, log fetching)
+  listRunTasks?(
+    runId: string,
+    pageSize?: number,
+    pageToken?: string
+  ): Promise<TaskListResponse>;
+  getLog?(url: string): Promise<string>;
 }
 ```
 
@@ -153,6 +161,22 @@ Cancels a running workflow.
 cancelRun(runId: string): Promise<RunId>
 ```
 
+### listRunTasks()
+
+Lists a page of a run's tasks (`GET /runs/{run_id}/tasks`, WES 1.1). Optional in the interface; `ecc-client-ga4gh-wes-run` uses it for runs that give `task_logs_url` instead of `task_logs`. `RestWesProvider` calls the endpoint under its base URL; it doesn't follow `task_logs_url` itself, so the provider's authorization never goes to another address.
+
+```typescript
+listRunTasks(runId: string, pageSize?: number, pageToken?: string): Promise<TaskListResponse>
+```
+
+### getLog()
+
+Fetches the text of a log URL (`stdout`, `stderr`). Optional in the interface; without it, components fetch logs without credentials. `RestWesProvider` fetches URLs on its base URL's origin through its `fetch` (so a subclass's `Authorization` header goes along), other origins without credentials, and refuses URLs that aren't HTTP(S). A relative base URL is resolved against the page. Redirects are followed: browsers drop `Authorization` and cookies when a redirect leaves the origin, but not other headers, so a subclass that adds its own header (e.g. `X-Api-Key`) should send it only where it belongs, or override `getLog()`.
+
+```typescript
+getLog(url: string): Promise<string>
+```
+
 
 
 ## Type Definitions
@@ -218,6 +242,16 @@ interface Log {
 }
 ```
 
+### TaskLog
+
+```typescript
+interface TaskLog extends Log {
+  id?: string;
+  system_logs?: string[];
+  tes_uri?: string;
+}
+```
+
 ### RunLog
 
 ```typescript
@@ -226,8 +260,18 @@ interface RunLog {
   request: RunRequest;
   state: State;
   run_log: Log;
-  task_logs: Log[];
+  task_logs?: TaskLog[] | null; // deprecated in WES 1.1
+  task_logs_url?: string | null; // WES 1.1
   outputs: object;
+}
+```
+
+### TaskListResponse
+
+```typescript
+interface TaskListResponse {
+  task_logs: TaskLog[];
+  next_page_token?: string;
 }
 ```
 

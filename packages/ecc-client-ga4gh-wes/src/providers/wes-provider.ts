@@ -36,6 +36,22 @@ export interface Log {
   exit_code?: number;
 }
 
+/** A task of a run (WES 1.1 `TaskLog`) */
+export interface TaskLog extends Log {
+  /** The task's ID, unique within the run */
+  id?: string;
+  /** System logs of the task, e.g. why it failed */
+  system_logs?: string[];
+  /** The task's URI at a TES service, if it ran there */
+  tes_uri?: string;
+}
+
+/** A page of a run's tasks (`GET /runs/{run_id}/tasks`, WES 1.1) */
+export interface TaskListResponse {
+  task_logs: TaskLog[];
+  next_page_token?: string;
+}
+
 // Workflow type version
 export interface WorkflowTypeVersion {
   workflow_type_version: string[];
@@ -82,7 +98,10 @@ export interface RunLog {
   request: RunRequest;
   state: State;
   run_log: Log;
-  task_logs: Log[];
+  /** Deprecated in WES 1.1 in favour of `task_logs_url` */
+  task_logs?: TaskLog[] | null;
+  /** Where the run's tasks are listed, by page (WES 1.1) */
+  task_logs_url?: string | null;
   outputs: object;
 }
 
@@ -112,4 +131,20 @@ export interface WesProvider {
   getRunLog(runId: string): Promise<RunLog>;
   getRunStatus(runId: string): Promise<RunStatus>;
   cancelRun(runId: string): Promise<RunId>;
+
+  /**
+   * Lists a page of a run's tasks (WES 1.1 `GET /runs/{run_id}/tasks`);
+   * optional, for runs that give `task_logs_url` instead of `task_logs`.
+   */
+  listRunTasks?(
+    runId: string,
+    pageSize?: number,
+    pageToken?: string
+  ): Promise<TaskListResponse>;
+
+  /**
+   * Fetches the text of a log (`stdout`, `stderr` URLs); optional. Without
+   * it, logs are fetched without credentials.
+   */
+  getLog?(url: string): Promise<string>;
 }

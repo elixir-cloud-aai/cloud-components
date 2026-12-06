@@ -7,6 +7,7 @@ import {
   RunLog,
   RunStatus,
   ErrorResponse,
+  TaskListResponse,
 } from "./wes-provider.js";
 
 /**
@@ -122,6 +123,52 @@ export class RestWesProvider implements WesProvider {
       `${this.baseUrl}/runs/${encodeURIComponent(runId)}/status`
     );
     return RestWesProvider.handleResponse<RunStatus>(response);
+  }
+
+  async listRunTasks(
+    runId: string,
+    pageSize?: number,
+    pageToken?: string
+  ): Promise<TaskListResponse> {
+    const params = new URLSearchParams();
+    if (pageSize !== undefined) {
+      params.append("page_size", pageSize.toString());
+    }
+    if (pageToken) params.append("page_token", pageToken);
+    const query = params.toString();
+    const response = await this.fetch(
+      `${this.baseUrl}/runs/${encodeURIComponent(runId)}/tasks${
+        query ? `?${query}` : ""
+      }`
+    );
+    return RestWesProvider.handleResponse<TaskListResponse>(response);
+  }
+
+  /**
+   * Fetches the text of a log. URLs on the service's origin go through
+   * `fetch` (and so get what a subclass adds, e.g. `Authorization`); other
+   * origins are fetched without credentials. Only http(s) URLs are fetched.
+   */
+  async getLog(url: string): Promise<string> {
+    // A relative base URL (e.g. behind a same-origin proxy) is relative to
+    // the page
+    const base = new URL(`${this.baseUrl}/`, globalThis.location?.href);
+    const target = new URL(url, base);
+    if (target.protocol !== "https:" && target.protocol !== "http:") {
+      throw new Error(`Logs are fetched only over HTTP(S): ${url}`);
+    }
+    const sameOrigin = target.origin === base.origin;
+    const response = sameOrigin
+      ? await this.fetch(target.href)
+      : await fetch(target.href, { credentials: "omit" });
+    if (!response.ok) {
+      throw new Error(
+        `HTTP ${response.status}${
+          response.statusText ? `: ${response.statusText}` : ""
+        }`
+      );
+    }
+    return response.text();
   }
 
   async cancelRun(runId: string): Promise<RunId> {
