@@ -36,4 +36,18 @@ export interface WesOutputProvider {
    * @param uri - URI of the output, as in the normalised outputs object.
    */
   getDownloadUrl(uri: string): Promise<string>;
+
+  /**
+   * Whether the provider handles a URI that the run names outside its
+   * outputs (optional). `ecc-client-ga4gh-wes-run` finds URLs in the
+   * system logs of tasks (e.g. a file of the run on a route of the
+   * service) and offers to view and download through this provider only
+   * those it accepts and whose scheme is on the allow-list; without this
+   * method it offers none. Accept only URIs that `fetchOutput()` and
+   * `getDownloadUrl()` can serve with the deployment's credentials (e.g.
+   * the service's own origin and path), as the logs come from the run.
+   *
+   * @param uri - The URL as it appears in the logs.
+   */
+  accepts?(uri: string): boolean;
 }
