@@ -36,6 +36,9 @@ are published as npm packages:
 | `@elixir-cloud/drs` | The GA4GH Data Repository Service (DRS) API |
 | `@elixir-cloud/drs-filer` | DRS-Filer, a GA4GH DRS implementation with object management |
 
+A further package, `@elixir-cloud/eslint-config`, holds the shared ESLint
+configuration of these packages and contains no components.
+
 **Read the [documentation][docs]** for the installation, the components and
 providers of each package, customisation and the versions.
 
