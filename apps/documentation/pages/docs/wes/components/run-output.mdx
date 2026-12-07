@@ -122,8 +122,12 @@ The component fetches and downloads files only through a `WesOutputProvider`. Th
 interface WesOutputProvider {
   fetchOutput(uri: string, init?: { signal?: AbortSignal }): Promise<Response>;
   getDownloadUrl(uri: string): Promise<string>;
+  // Optional: URIs outside the outputs that the provider handles
+  accepts?(uri: string): boolean;
 }
 ```
+
+`accepts()` is optional and not used by this component: [`ecc-client-ga4gh-wes-run`](./run#files-in-system-logs) offers files named in the system logs of tasks only if the provider accepts them.
 
 <Callout type="warning">
   Download URLs must be served with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. A provider that resolves URIs on a server (a proxy, a presigning service) must accept only the deployment's own storage and DRS hosts: `https` outputs can name any host.
