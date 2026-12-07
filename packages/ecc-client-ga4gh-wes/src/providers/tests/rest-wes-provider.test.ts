@@ -2,6 +2,7 @@
 import { expect } from "@open-wc/testing";
 import sinon from "sinon";
 import { RestWesProvider } from "../rest-wes-provider.js";
+import { HttpError } from "../http-error.js";
 
 const BASE_URL = "https://wes.example.org/ga4gh/wes/v1";
 
@@ -182,5 +183,7 @@ describe("RestWesProvider", () => {
       error = err;
     }
     expect((error as Error).message).to.contain("404");
+    expect(error).to.be.instanceOf(HttpError);
+    expect((error as HttpError).status).to.equal(404);
   });
 });

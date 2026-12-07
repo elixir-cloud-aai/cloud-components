@@ -144,7 +144,10 @@ export interface WesProvider {
 
   /**
    * Fetches the text of a log (`stdout`, `stderr` URLs); optional. Without
-   * it, logs are fetched without credentials.
+   * it, logs are fetched without credentials. For a response that isn't
+   * `ok`, throw an error with its numeric `status` (e.g. `HttpError`): a
+   * 404 for a run that hasn't ended is shown as a log that isn't available
+   * yet, not as an error.
    */
   getLog?(url: string): Promise<string>;
 }
