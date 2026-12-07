@@ -26,12 +26,13 @@ are published as npm packages:
 
 | Package | Components for |
 | --- | --- |
-| `@elixir-cloud/design` | The design system and utility components that the other packages use |
-| `@elixir-cloud/service-registry` | The GA4GH Service Registry API |
-| `@elixir-cloud/cloud-registry` | Cloud Registry, a GA4GH Service Registry with service management |
-| `@elixir-cloud/trs` | The GA4GH Tool Registry Service (TRS) API |
-| `@elixir-cloud/trs-filer` | TRS-Filer, a GA4GH TRS implementation with tool management |
-| `@elixir-cloud/wes` | The GA4GH Workflow Execution Service (WES) API |
+| [`@elixir-cloud/design`][docs-design] | The design system and utility components that the other packages use |
+| [`@elixir-cloud/service-registry`][docs-service-registry] | The GA4GH Service Registry API |
+| [`@elixir-cloud/cloud-registry`][docs-cloud-registry] | Cloud Registry, a GA4GH Service Registry with service management |
+| [`@elixir-cloud/trs`][docs-trs] | The GA4GH Tool Registry Service (TRS) API |
+| [`@elixir-cloud/trs-filer`][docs-trs-filer] | TRS-Filer, a GA4GH TRS implementation with tool management |
+| [`@elixir-cloud/wes`][docs-wes] | The GA4GH Workflow Execution Service (WES) API |
+| [`@elixir-cloud/tes`][docs-tes] | The GA4GH Task Execution Service (TES) API |
 | `@elixir-cloud/drs` | The GA4GH Data Repository Service (DRS) API |
 | `@elixir-cloud/drs-filer` | DRS-Filer, a GA4GH DRS implementation with object management |
 
@@ -120,4 +121,11 @@ page of the documentation for local checks and releases, and mind our
 [badge-url-license]: <https://www.apache.org/licenses/LICENSE-2.0>
 [badge-url-npm]: <https://www.npmjs.com/package/@elixir-cloud/design>
 [docs]: <https://cloud-components.readthedocs.io/en/latest/>
+[docs-cloud-registry]: <https://cloud-components.readthedocs.io/en/latest/docs/cloud-registry/introduction>
+[docs-design]: <https://cloud-components.readthedocs.io/en/latest/docs/design/introduction>
 [docs-installation]: <https://cloud-components.readthedocs.io/en/latest/docs/installation/>
+[docs-service-registry]: <https://cloud-components.readthedocs.io/en/latest/docs/service-registry/introduction>
+[docs-tes]: <https://cloud-components.readthedocs.io/en/latest/docs/tes/introduction>
+[docs-trs]: <https://cloud-components.readthedocs.io/en/latest/docs/trs/introduction>
+[docs-trs-filer]: <https://cloud-components.readthedocs.io/en/latest/docs/trs-filer/introduction>
+[docs-wes]: <https://cloud-components.readthedocs.io/en/latest/docs/wes/introduction>
