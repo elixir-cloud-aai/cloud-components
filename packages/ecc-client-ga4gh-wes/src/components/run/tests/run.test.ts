@@ -1062,11 +1062,16 @@ describe("ecc-client-ga4gh-wes-run refresh", () => {
     };
     await el.refresh();
     await el.updateComplete;
-    provider.getRunLog = getRunLog;
+    provider.getRunLog = async (id: string) => ({
+      ...(await getRunLog()),
+      run_id: id,
+    });
     el.runId = "run-8";
     await waitUntil(
-      () => el.shadowRoot?.querySelector("ecc-utils-design-tabs"),
-      "the run wasn't shown"
+      () =>
+        (el as unknown as { run: RunLog | null }).run?.run_id === "run-8" &&
+        el.shadowRoot?.querySelector("ecc-utils-design-tabs"),
+      "run-8 wasn't shown"
     );
     expect(
       el.shadowRoot?.querySelector('[data-notice="refresh-error"]')
@@ -1100,13 +1105,104 @@ describe("ecc-client-ga4gh-wes-run refresh", () => {
 
   it("loads the run if none is shown yet", async () => {
     const provider = new LogProvider(withStdout("RUNNING"), ["a"]);
-    const el = await renderRun(provider);
-    el.runId = "";
-    await el.updateComplete;
-    el.runId = "run-7";
+    const getRunLog = provider.getRunLog.bind(provider);
+    provider.getRunLog = async () => {
+      throw new Error("service down");
+    };
+    const el = await fixture<ECCClientGa4ghWesRun>(
+      html`<ecc-client-ga4gh-wes-run
+        .runId=${"run-7"}
+        .provider=${provider}
+      ></ecc-client-ga4gh-wes-run>`
+    );
+    await waitUntil(
+      () => el.shadowRoot?.textContent?.includes("service down"),
+      "the first load didn't fail"
+    );
+    let calls = 0;
+    provider.getRunLog = async () => {
+      calls += 1;
+      return getRunLog();
+    };
+    // Only refresh() loads it: nothing else changed
     await el.refresh();
     await el.updateComplete;
+    expect(calls).to.equal(1);
     expect((el as unknown as { run: RunLog }).run.run_id).to.equal("run-7");
+    expect(el.shadowRoot?.querySelector("ecc-utils-design-tabs")).to.not.equal(
+      null
+    );
+  });
+
+  it("asks for the run log once while a refresh is on its way", async () => {
+    const provider = new LogProvider(withStdout("COMPLETE"), ["a"]);
+    const el = await renderRun(provider);
+    let calls = 0;
+    let release: (() => void) | undefined;
+    provider.getRunLog = () => {
+      calls += 1;
+      return new Promise<RunLog>((resolve) => {
+        release = () => resolve(withStdout("COMPLETE"));
+      });
+    };
+    const first = el.refresh();
+    const second = el.refresh();
+    release?.();
+    await Promise.all([first, second]);
+    expect(calls).to.equal(1);
+  });
+
+  it("fetches a log again whose fetch a failed refresh dropped", async () => {
+    const provider = new LogProvider(withStdout("RUNNING"), []);
+    let first = true;
+    provider.getLog = (url: string) => {
+      provider.logs.push(url);
+      if (first) {
+        first = false;
+        return new Promise<string>(() => {
+          // the answer that the refresh drops: never comes
+        });
+      }
+      return Promise.resolve("ok");
+    };
+    const el = await renderRun(provider);
+    await waitUntil(() => provider.logs.length === 1, "not fetched");
+    provider.getRunLog = async () => {
+      throw new Error("service down");
+    };
+    await el.refresh();
+    await waitUntil(() => stdout(el) === "ok", "stuck loading");
+  });
+
+  it("keeps a log's text if fetching it again fails", async () => {
+    const provider = new LogProvider(withStdout("RUNNING"), [
+      "line 1",
+      new HttpError(500, "HTTP 500"),
+    ]);
+    const el = await renderRun(provider);
+    await waitUntil(() => stdout(el) === "line 1", "no log");
+    await el.refresh();
+    await waitUntil(() => provider.logs.length === 2, "not fetched again");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(stdout(el)).to.equal("line 1");
+  });
+
+  it("reports a log still missing after the run ended as an error", async () => {
+    const provider = new LogProvider(withStdout("RUNNING"), [
+      new HttpError(404, "HTTP 404"),
+      new HttpError(404, "HTTP 404"),
+    ]);
+    const el = await renderRun(provider);
+    await waitUntil(() => pending(el), "no pending notice");
+    provider.getRunLog = async () => withStdout("COMPLETE");
+    await el.refresh();
+    await waitUntil(
+      () => stdout(el)?.startsWith("Error loading log"),
+      "no error"
+    );
+    expect(pending(el)).to.equal(null);
   });
 });
 
@@ -1337,6 +1433,20 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
     await el.refresh();
     await el.updateComplete;
     expect(content(el)).to.equal('{\n  "a": 1\n}');
+  });
+
+  it("hides the files of an output provider that was replaced", async () => {
+    const el = await renderFiles(
+      new FakeProvider(withSystemLogs([RUN_FILE])),
+      runFileProvider()
+    );
+    button(el, "view")?.click();
+    await waitUntil(() => content(el), "the file wasn't shown");
+    el.outputProvider = runFileProvider(
+      () => new Response("other", { status: 200 })
+    );
+    await el.updateComplete;
+    expect(content(el)).to.equal(undefined);
   });
 
   it("aborts files that load when the element is removed", async () => {

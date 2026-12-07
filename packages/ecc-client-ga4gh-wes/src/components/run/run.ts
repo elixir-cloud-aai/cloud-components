@@ -63,6 +63,9 @@ type RunFileView =
 /** The text of a log while it is fetched */
 const LOG_LOADING = "Loading...";
 
+/** The start of the text of a log that couldn't be fetched */
+const LOG_ERROR = "Error loading log: ";
+
 const errorMessage = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
@@ -154,6 +157,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private runFileGeneration = 0;
   // Keys of logs to fetch again when they are next shown (after refresh())
   private staleLogs = new Set<string>();
+  // The refresh() on its way, if any
+  private refreshing?: Promise<void>;
   // Why the latest refresh() failed; the run stays shown
   @state() private refreshError?: string;
   // The run's tasks: inline `task_logs`, or the pages listed so far from
@@ -193,6 +198,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   protected willUpdate(changed: PropertyValues<this>): void {
+    // Files shown, and loads on their way, belong to the old provider
+    if (changed.has("outputProvider") && changed.get("outputProvider")) {
+      this.clearRunFiles();
+    }
     if (
       changed.has("run" as keyof ECCClientGa4ghWesRun) ||
       changed.has("ioSchema") ||
@@ -407,6 +416,21 @@ export class ECCClientGa4ghWesRun extends LitElement {
       await this.loadRunData();
       return;
     }
+    // One refresh at a time: a caller on a short timer against a slow
+    // service gets the pending one instead of piling up requests
+    if (this.refreshing) {
+      await this.refreshing;
+      return;
+    }
+    this.refreshing = this.refreshRunLog(provider);
+    try {
+      await this.refreshing;
+    } finally {
+      this.refreshing = undefined;
+    }
+  }
+
+  private async refreshRunLog(provider: WesProvider): Promise<void> {
     this.runLogRequests += 1;
     const request = this.runLogRequests;
     const current = () => request === this.runLogRequests;
@@ -422,6 +446,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
     } catch (err) {
       if (!current()) return;
       this.refreshError = errorMessage(err);
+      // The request number dropped the answers to log fetches on their
+      // way: those logs are fetched again (logs of a run that had ended
+      // stay as they are)
+      this.markLogsStale(true);
     }
   }
 
@@ -908,6 +936,14 @@ export class ECCClientGa4ghWesRun extends LitElement {
       runLogRequests === this.runLogRequests &&
       taskListings === this.taskListings &&
       logGeneration === this.logGeneration;
+    // Text loaded before (a refresh fetches it again): kept if this fetch
+    // fails, rather than replaced by the error
+    const previous = this.logContents[key];
+    const loadedBefore =
+      previous !== undefined &&
+      previous !== LOG_LOADING &&
+      !this.pendingLogs.has(key) &&
+      !previous.startsWith(LOG_ERROR);
     try {
       let text: string;
       if (this._provider?.getLog) {
@@ -934,9 +970,16 @@ export class ECCClientGa4ghWesRun extends LitElement {
         this.logContents = { ...this.logContents, [key]: "" };
         return;
       }
+      if (this.pendingLogs.has(key)) {
+        const pending = new Set(this.pendingLogs);
+        pending.delete(key);
+        this.pendingLogs = pending;
+      } else if (loadedBefore) {
+        return;
+      }
       this.logContents = {
         ...this.logContents,
-        [key]: `Error loading log: ${errorMessage(err)}`,
+        [key]: `${LOG_ERROR}${errorMessage(err)}`,
       };
     }
   }
