@@ -35,7 +35,8 @@ them. For the design package, CI checks this after the build
 
 Every camelCase property of a component names its kebab-case attribute
 (`@property({ type: String, attribute: "run-id" }) runId = "";`), or
-`attribute: false` if it takes no attribute (providers, functions): without
+`attribute: false` if it takes no attribute (most objects and arrays,
+providers, functions): without
 it, Lit maps `runId` to the attribute `runid`, and the `run-id` that HTML
 authors write does nothing. Markup on `ecc-` elements, in the sources
 as in the demos, READMEs and these pages, sets kebab-case attributes

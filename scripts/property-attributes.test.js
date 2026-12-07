@@ -13,6 +13,8 @@
 // on an `ecc-` element (`<ecc-x isActive>`, `?isActive=${...}`) is read in
 // lower case and so never reaches its property; such markup uses the
 // kebab-case attribute or a property binding (`.isActive=${...}`).
+// The markup check is a scanner, not a parser: braces inside strings in
+// `${...}` expressions can hide the attributes after them.
 
 const assert = require("assert");
 const fs = require("fs");
@@ -70,7 +72,13 @@ function eccTags(text) {
         i += 1;
       } else if (depth > 0 && text[i] === "{") depth += 1;
       else if (depth > 0 && text[i] === "}") depth -= 1;
-      else if (depth === 0) tag += text[i];
+      else if (depth === 0 && (text[i] === '"' || text[i] === "'")) {
+        // A quoted value: a `>` in it doesn't end the tag
+        const end = text.indexOf(text[i], i + 1);
+        const stop = end === -1 ? text.length - 1 : end;
+        tag += text.slice(i, stop + 1);
+        i = stop;
+      } else if (depth === 0) tag += text[i];
       i += 1;
     }
     tags.push([match.index, tag]);
@@ -203,12 +211,14 @@ test("camelCase attributes in markup are reported", () => {
     "    @ecc-x=${(e) => e}",
     '    run-id="x"',
     '    value="const readOnly = true;"',
+    '    label="a > b" fooBar',
     "  ></ecc-a-c>",
     '  <div someThing="x"></div>`',
   ].join("\n");
   assert.deepStrictEqual(markupProblems("a.ts", text), [
     "a.ts:1: isActive on ecc-a-b is read as isactive; use is-active or .isActive",
     "a.ts:2: ?isActive on ecc-a-c is read as isactive; use ?is-active or .isActive",
+    "a.ts:2: fooBar on ecc-a-c is read as foobar; use foo-bar or .fooBar",
   ]);
 });
 
