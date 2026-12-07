@@ -71,7 +71,7 @@ export default function App() {
 
 ### Vanilla HTML/JavaScript
 
-In HTML, set a property through its attribute: the property name in kebab case. For example, `baseUrl` is set with `base-url`, `runId` with `run-id` and `pageSize` with `page-size`. Properties that take objects or functions, such as `provider`, have no attribute: set them from JavaScript (`element.provider = myProvider`). React wrappers and Lit property bindings (`.runId=${id}`) set properties directly and use the camelCase names.
+In HTML, set a property through its attribute: the property name in kebab case. For example, `baseUrl` is set with `base-url`, `runId` with `run-id` and `pageSize` with `page-size`. Attributes of object and array properties, such as `default-params`, take JSON. Properties that take providers or functions, such as `provider`, have no attribute: set them from JavaScript (`element.provider = myProvider`). React wrappers and Lit property bindings (`.runId=${id}`) set properties directly and use the camelCase names.
 
 #### With Package Manager
 

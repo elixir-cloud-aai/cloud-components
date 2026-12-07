@@ -59,10 +59,10 @@
         { label: "Brazil", value: "br" },
       ];
 
-      const renderOptions = (options, selectId) =>
+      const renderOptions = (options) =>
         options.map(
           (option) => html`
-            <ecc-utils-design-select-item value=${option.value} selectId=${selectId}>
+            <ecc-utils-design-select-item value=${option.value}>
               ${option.label}
             </ecc-utils-design-select-item>
           `
@@ -80,18 +80,14 @@
                   @ecc-utils-change=${(e) =>
                     console.log("Selected fruit:", e.detail.value)}
                 >
-                  <ecc-utils-design-select-trigger
-                    selectId="fruits-select"
-                    placeholder="Select a fruit"
-                  >
+                  <ecc-utils-design-select-trigger placeholder="Select a fruit">
                     <ecc-utils-design-select-value
-                      selectId="fruits-select"
                       placeholder="Select a fruit"
                     ></ecc-utils-design-select-value>
                   </ecc-utils-design-select-trigger>
 
-                  <ecc-utils-design-select-content selectId="fruits-select">
-                    ${renderOptions(fruits, "fruits-select")}
+                  <ecc-utils-design-select-content>
+                    ${renderOptions(fruits)}
                   </ecc-utils-design-select-content>
                 </ecc-utils-design-select>
               </div>
@@ -109,18 +105,14 @@
                   @ecc-utils-change=${(e) =>
                     console.log("Selected size:", e.detail.value)}
                 >
-                  <ecc-utils-design-select-trigger
-                    selectId="sizes-select"
-                    placeholder="Select a size"
-                  >
+                  <ecc-utils-design-select-trigger placeholder="Select a size">
                     <ecc-utils-design-select-value
-                      selectId="sizes-select"
                       placeholder="Select a size"
                     ></ecc-utils-design-select-value>
                   </ecc-utils-design-select-trigger>
 
-                  <ecc-utils-design-select-content selectId="sizes-select">
-                    ${renderOptions(sizes, "sizes-select")}
+                  <ecc-utils-design-select-content>
+                    ${renderOptions(sizes)}
                   </ecc-utils-design-select-content>
                 </ecc-utils-design-select>
               </div>
@@ -139,15 +131,14 @@
                   @ecc-utils-change=${(e) =>
                     console.log("Selected country:", e.detail.value)}
                 >
-                  <ecc-utils-design-select-trigger selectId="countries-select">
+                  <ecc-utils-design-select-trigger>
                     <ecc-utils-design-select-value
-                      selectId="countries-select"
                       placeholder="Select a country"
                     ></ecc-utils-design-select-value>
                   </ecc-utils-design-select-trigger>
 
-                  <ecc-utils-design-select-content selectId="countries-select">
-                    ${renderOptions(countries, "countries-select")}
+                  <ecc-utils-design-select-content>
+                    ${renderOptions(countries)}
                   </ecc-utils-design-select-content>
                 </ecc-utils-design-select>
               </div>
@@ -159,18 +150,16 @@
               <div class="select-container">
                 <ecc-utils-design-select id="disabled-select" disabled>
                   <ecc-utils-design-select-trigger
-                    selectId="disabled-select"
                     placeholder="Disabled select"
                     disabled
                   >
                     <ecc-utils-design-select-value
-                      selectId="disabled-select"
                       placeholder="Disabled select"
                     ></ecc-utils-design-select-value>
                   </ecc-utils-design-select-trigger>
 
-                  <ecc-utils-design-select-content selectId="disabled-select">
-                    ${renderOptions(fruits, "disabled-select")}
+                  <ecc-utils-design-select-content>
+                    ${renderOptions(fruits)}
                   </ecc-utils-design-select-content>
                 </ecc-utils-design-select>
               </div>
@@ -184,22 +173,18 @@
                   @ecc-utils-change=${(e) =>
                     console.log("Selected item:", e.detail.value)}
                 >
-                  <ecc-utils-design-select-trigger
-                    selectId="grouped-select"
-                    placeholder="Select an option"
-                  >
+                  <ecc-utils-design-select-trigger placeholder="Select an option">
                     <ecc-utils-design-select-value
-                      selectId="grouped-select"
                       placeholder="Select an option"
                     ></ecc-utils-design-select-value>
                   </ecc-utils-design-select-trigger>
 
-                  <ecc-utils-design-select-content selectId="grouped-select">
+                  <ecc-utils-design-select-content>
                     <ecc-utils-design-select-group>
                       <ecc-utils-design-select-label
                         >Countries</ecc-utils-design-select-label
                       >
-                      ${renderOptions(countries, "grouped-select")}
+                      ${renderOptions(countries)}
                     </ecc-utils-design-select-group>
 
                     <ecc-utils-design-select-separator></ecc-utils-design-select-separator>
@@ -208,7 +193,7 @@
                       <ecc-utils-design-select-label
                         >Fruits</ecc-utils-design-select-label
                       >
-                      ${renderOptions(fruits, "grouped-select")}
+                      ${renderOptions(fruits)}
                     </ecc-utils-design-select-group>
 
                     <ecc-utils-design-select-separator></ecc-utils-design-select-separator>
@@ -217,7 +202,7 @@
                       <ecc-utils-design-select-label
                         >Sizes</ecc-utils-design-select-label
                       >
-                      ${renderOptions(sizes, "grouped-select")}
+                      ${renderOptions(sizes)}
                     </ecc-utils-design-select-group>
                   </ecc-utils-design-select-content>
                 </ecc-utils-design-select>
@@ -234,24 +219,21 @@
                     console.log("Selected fruit:", e.detail.value)}
                 >
                   <ecc-utils-design-select-trigger
-                    selectId="custom-select"
                     class="bg-gray-50 hover:bg-gray-100 border-2 border-gray-300"
                   >
                     <ecc-utils-design-select-value
-                      selectId="custom-select"
                       placeholder="Select a fruit"
                     ></ecc-utils-design-select-value>
                   </ecc-utils-design-select-trigger>
 
                   <ecc-utils-design-select-content
-                    selectId="custom-select"
                     class="bg-gray-50 border-2 border-gray-300"
                   >
                     <ecc-utils-design-select-label
                       >Fruits</ecc-utils-design-select-label
                     >
                     <ecc-utils-design-select-separator></ecc-utils-design-select-separator>
-                    ${renderOptions(fruits, "custom-select")}
+                    ${renderOptions(fruits)}
                   </ecc-utils-design-select-content>
                 </ecc-utils-design-select>
               </div>

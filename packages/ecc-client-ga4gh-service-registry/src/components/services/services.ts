@@ -687,7 +687,7 @@ export class ECCClientGa4ghServiceRegistryServices extends LitElement {
       <ecc-utils-design-pagination-item>
         <ecc-utils-design-pagination-link
           data-page=${page}
-          ?isActive=${page === current}
+          .isActive=${page === current}
           @ecc-button-clicked=${(e: CustomEvent) => {
             if (e.detail.variant === "link") this.goToPage(page, pageCount);
           }}

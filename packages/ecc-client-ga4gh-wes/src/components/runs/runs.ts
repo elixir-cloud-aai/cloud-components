@@ -258,7 +258,7 @@ export class ECCClientGa4ghWesRuns extends LitElement {
             : ""}
 
           <ecc-utils-design-pagination-item>
-            <ecc-utils-design-pagination-link isActive>
+            <ecc-utils-design-pagination-link .isActive=${true}>
               ${this.currentPage}
             </ecc-utils-design-pagination-link>
           </ecc-utils-design-pagination-item>

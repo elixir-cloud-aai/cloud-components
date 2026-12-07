@@ -35,10 +35,15 @@ them. For the design package, CI checks this after the build
 
 Every camelCase property of a component names its kebab-case attribute
 (`@property({ type: String, attribute: "run-id" }) runId = "";`), or
-`attribute: false` if it takes no attribute (objects, functions): without
+`attribute: false` if it takes no attribute (providers, functions): without
 it, Lit maps `runId` to the attribute `runid`, and the `run-id` that HTML
-authors write does nothing. `scripts/property-attributes.test.js` checks
-this for all packages.
+authors write does nothing. Markup on `ecc-` elements, in the sources
+as in the demos, READMEs and these pages, sets kebab-case attributes
+(`?is-active=${active}`) or properties (`.isActive=${active}`), never
+camelCase attributes, which HTML reads in lower case. Templates inside
+the packages prefer property bindings, which work with any version of the
+element they set. `scripts/property-attributes.test.js` checks the
+decorators and the markup.
 
 Changesets are not used; versions are set in the version bump pull
 request of each release (see "Releases").

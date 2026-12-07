@@ -57,6 +57,8 @@ describe("WES attributes", () => {
     it(`${tag} sets ${property} from ${attribute}`, () => {
       // Not connected, so that no component loads data
       const el = document.createElement(tag) as any;
+      // Unset first, so that a default equal to the expected value can't pass
+      // the test (disconnected elements don't reflect it to the attribute)
       el[property] = undefined;
       el.setAttribute(attribute, value);
       expect(el[property]).to.deep.equal(expected);

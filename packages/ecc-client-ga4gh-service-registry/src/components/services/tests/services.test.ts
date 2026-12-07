@@ -368,6 +368,27 @@ describe("ecc-client-ga4gh-service-registry-services", () => {
       expect(shownIds(el)).to.deep.equal(["s11", "s12"]);
     });
 
+    it("marks only the current page's link as active", async () => {
+      const el = await renderLoaded(stubProvider(many), "page-size=5");
+      const active = () =>
+        Array.from(
+          root(el).querySelectorAll("ecc-utils-design-pagination-link")
+        )
+          .filter((link) => (link as unknown as { isActive: boolean }).isActive)
+          .map((link) => link.getAttribute("data-page"));
+
+      expect(active()).to.deep.equal(["1"]);
+      find(el, 'ecc-utils-design-pagination-link[data-page="3"]').dispatchEvent(
+        new CustomEvent("ecc-button-clicked", {
+          detail: { variant: "link" },
+          bubbles: true,
+          composed: true,
+        })
+      );
+      await el.updateComplete;
+      expect(active()).to.deep.equal(["3"]);
+    });
+
     it("goes back to the first page when the filters change", async () => {
       const el = await renderLoaded(stubProvider(many), "page-size=5");
 
