@@ -270,7 +270,7 @@ describe("ecc-client-ga4gh-tes-run-create", () => {
     try {
       const el = await fixture<ECCClientGa4ghTesRunCreate>(
         html`<ecc-client-ga4gh-tes-run-create
-          baseUrl="http://tes.test/ga4gh/tes/v1"
+          base-url="http://tes.test/ga4gh/tes/v1"
         ></ecc-client-ga4gh-tes-run-create>`
       );
       fill(el, { executors: [executor()] });

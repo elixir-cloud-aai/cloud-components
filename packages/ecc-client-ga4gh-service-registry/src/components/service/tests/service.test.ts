@@ -67,7 +67,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
   it("loads from a provider set after the first update", async () => {
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="a"
+        service-id="a"
       ></ecc-client-ga4gh-service-registry-service>`
     );
     expect(el.shadowRoot?.textContent).to.contain(MISSING);
@@ -88,7 +88,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
     const second = stubProvider(Promise.resolve(replacement));
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="a"
+        service-id="a"
         .provider=${first}
       ></ecc-client-ga4gh-service-registry-service>`
     );
@@ -108,7 +108,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
     const second = stubProvider();
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="b"
+        service-id="b"
         .provider=${first}
       ></ecc-client-ga4gh-service-registry-service>`
     );
@@ -126,7 +126,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
     const provider = stubProvider();
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="a"
+        service-id="a"
         .provider=${provider}
       ></ecc-client-ga4gh-service-registry-service>`
     );
@@ -143,7 +143,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
   it("loads from the base URL and reloads when it changes", async () => {
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="a"
+        service-id="a"
         .baseUrl=${BASE_URL}
       ></ecc-client-ga4gh-service-registry-service>`
     );
@@ -163,7 +163,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
     const provider = stubProvider();
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="a"
+        service-id="a"
         .provider=${provider}
       ></ecc-client-ga4gh-service-registry-service>`
     );
@@ -177,7 +177,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
     const provider = stubProvider();
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="a"
+        service-id="a"
         .provider=${provider}
       ></ecc-client-ga4gh-service-registry-service>`
     );
@@ -199,7 +199,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
     });
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="a"
+        service-id="a"
         .provider=${first}
       ></ecc-client-ga4gh-service-registry-service>`
     );
@@ -220,7 +220,7 @@ describe("ecc-client-ga4gh-service-registry-service provider", () => {
     const provider = stubProvider();
     const el = await fixture<ECCClientGa4ghServiceRegistryService>(
       html`<ecc-client-ga4gh-service-registry-service
-        serviceId="a"
+        service-id="a"
         .provider=${provider}
       ></ecc-client-ga4gh-service-registry-service>`
     );

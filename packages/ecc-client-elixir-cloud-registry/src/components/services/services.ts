@@ -87,7 +87,8 @@ export class ECCClientElixirCloudRegistryServices extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
 
   @property({ attribute: false }) provider?: CloudRegistryProvider;
   @property({ type: Boolean }) admin = false;

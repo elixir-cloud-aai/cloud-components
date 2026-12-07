@@ -96,7 +96,7 @@ export class EccUtilsDesignPaginationLink extends LitElement {
     `,
   ];
 
-  @property({ type: Boolean }) isActive = false;
+  @property({ type: Boolean, attribute: "is-active" }) isActive = false;
   @property({ type: String }) size: "default" | "sm" | "lg" | "icon" = "icon";
   @property({ type: String }) href = "#";
 

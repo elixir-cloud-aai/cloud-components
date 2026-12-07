@@ -108,7 +108,9 @@ export class ECCClientElixirTrsToolCreate extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
   @property({ attribute: false, reflect: true }) provider?: TrsFilerProvider;
 
   // Default value properties for basic fields
@@ -154,7 +156,11 @@ export class ECCClientElixirTrsToolCreate extends LitElement {
   @property({ type: String, attribute: "default-custom-version-id" })
   defaultCustomVersionId = "";
 
-  @property({ type: Array, reflect: true })
+  @property({
+    type: Array,
+    reflect: true,
+    attribute: "supported-descriptor-types",
+  })
   supportedDescriptorTypes: DescriptorType[] = [];
 
   @state() private toolClasses: ToolClass[] = [];

@@ -125,7 +125,9 @@ export class ECCClientGa4ghServiceRegistryServices extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
   @property({ type: Boolean, reflect: true }) filter = true;
   @property({ type: Boolean, reflect: true }) search = true;
   @property({

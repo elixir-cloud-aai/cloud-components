@@ -37,8 +37,12 @@ export class ECCClientGa4ghServiceRegistryService extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ type: String, reflect: true }) serviceId = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
+  @property({ type: String, reflect: true, attribute: "service-id" })
+  serviceId = "";
+
   @property({ attribute: false, reflect: true })
   provider?: ServiceRegistryProvider;
 

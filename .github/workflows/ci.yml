@@ -101,7 +101,9 @@ jobs:
         run: npm ci
 
       - name: Test the scripts
-        run: node --test scripts/release.test.js scripts/utils.test.js
+        run: >-
+          node --test scripts/release.test.js scripts/utils.test.js
+          scripts/property-attributes.test.js
 
       # In its own environment, as cffconvert pins an old jsonschema. 2.0.0
       # is the latest stable release (not bumped by Dependabot; update

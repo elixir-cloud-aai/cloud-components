@@ -86,12 +86,16 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ type: Object }) defaultParams = {};
-  @property({ type: String, reflect: true }) defaultWorkflowType: WorkflowType =
-    "CWL";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
 
-  @property({ type: Boolean, reflect: true }) allowFileUpload = true;
+  @property({ type: Object, attribute: "default-params" }) defaultParams = {};
+  @property({ type: String, reflect: true, attribute: "default-workflow-type" })
+  defaultWorkflowType: WorkflowType = "CWL";
+
+  @property({ type: Boolean, reflect: true, attribute: "allow-file-upload" })
+  allowFileUpload = true;
+
   @property({ attribute: false }) provider?: WesProvider;
   @property({ attribute: false }) ioSchema?: unknown;
   @property({ attribute: false }) trsToolVersion?: TrsToolVersionRef;
