@@ -1053,6 +1053,51 @@ describe("ecc-client-ga4gh-wes-run refresh", () => {
     expect(provider.logs).to.include("https://wes.example.org/l/0");
   });
 
+  it("drops the notice of a failed refresh when another run loads", async () => {
+    const provider = new LogProvider(withStdout("RUNNING"), ["a"]);
+    const el = await renderRun(provider);
+    const getRunLog = provider.getRunLog.bind(provider);
+    provider.getRunLog = async () => {
+      throw new Error("service down");
+    };
+    await el.refresh();
+    await el.updateComplete;
+    provider.getRunLog = getRunLog;
+    el.runId = "run-8";
+    await waitUntil(
+      () => el.shadowRoot?.querySelector("ecc-utils-design-tabs"),
+      "the run wasn't shown"
+    );
+    expect(
+      el.shadowRoot?.querySelector('[data-notice="refresh-error"]')
+    ).to.equal(null);
+  });
+
+  it("fetches a log of a closed task that changed while the run ran", async () => {
+    const task = (state: string) =>
+      ({
+        ...runLog(state, {}),
+        task_logs: [{ name: "align", stdout: "https://wes.example.org/l/1" }],
+      } as unknown as RunLog);
+    const provider = new LogProvider(task("RUNNING"), ["partial", "full"]);
+    const el = await renderRun(provider);
+    const toggle = () =>
+      (tasks(el)[0] as HTMLElement & { toggleOpen(): void }).toggleOpen();
+    const taskLog = () =>
+      tasks(el)[0]?.querySelector<HTMLElement & { value: string }>(
+        "[data-stdout]"
+      )?.value;
+    toggle();
+    await waitUntil(() => taskLog() === "partial", "no log");
+    toggle();
+    await el.updateComplete;
+    provider.getRunLog = async () => task("COMPLETE");
+    await el.refresh();
+    await el.refresh();
+    toggle();
+    await waitUntil(() => taskLog() === "full", "the log wasn't fetched again");
+  });
+
   it("loads the run if none is shown yet", async () => {
     const provider = new LogProvider(withStdout("RUNNING"), ["a"]);
     const el = await renderRun(provider);
@@ -1377,6 +1422,26 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
       expect(
         runFiles(el)[0].querySelector("[data-run-file-error]")?.textContent
       ).to.contain("Download failed: no link");
+    });
+
+    it("downloads a file although the run was refreshed meanwhile", async () => {
+      let release: ((url: string) => void) | undefined;
+      const provider = {
+        ...runFileProvider(),
+        getDownloadUrl: () =>
+          new Promise<string>((resolve) => {
+            release = resolve;
+          }),
+      };
+      const el = await renderFiles(
+        new FakeProvider(withSystemLogs([RUN_FILE], "RUNNING")),
+        provider
+      );
+      button(el, "download")?.click();
+      await waitUntil(() => release !== undefined, "not asked");
+      await el.refresh();
+      release?.("https://storage.example.org/signed");
+      await waitUntil(() => clicked.length === 1, "no download");
     });
 
     it("drops a download URL of an earlier run", async () => {

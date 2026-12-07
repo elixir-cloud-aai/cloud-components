@@ -149,6 +149,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private runFileRequests = new Map<string, AbortController>();
   // Number of the latest clearing of the logs, to drop earlier answers
   private logGeneration = 0;
+  // Number of the latest clearing of the files of system logs, to drop
+  // download URLs for files no longer shown (refresh() keeps them)
+  private runFileGeneration = 0;
   // Keys of logs to fetch again when they are next shown (after refresh())
   private staleLogs = new Set<string>();
   // Why the latest refresh() failed; the run stays shown
@@ -298,6 +301,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private invalidateRunLog(): void {
     this.runLogRequests += 1;
     this.run = null;
+    this.refreshError = undefined;
     this.loading = false;
     this.clearLogs();
     this.resetTasks();
@@ -317,6 +321,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
 
   /** Hides the files of system logs that are shown, aborting their loads. */
   private clearRunFiles(): void {
+    this.runFileGeneration += 1;
     this.runFileRequests.forEach((controller) => controller.abort());
     this.runFileRequests = new Map();
     this.runFileViews = new Map();
@@ -351,6 +356,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     const current = () => request === this.runLogRequests;
     this.loading = true;
     this.error = null;
+    this.refreshError = undefined;
     this.run = null;
     this.clearLogs();
     this.resetTasks();
@@ -434,7 +440,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
         // Its answer is dropped with the generation
         this.logContents[key] === LOG_LOADING
     );
-    this.staleLogs = new Set(keys);
+    // Added to: marks of logs not shown since an earlier refresh stay
+    this.staleLogs = new Set([...this.staleLogs, ...keys]);
     // Fetched again at once: the next render takes them from staleLogs
     this.requestUpdate();
   }
@@ -1162,7 +1169,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
 
   /** Downloads a file named in system logs, by the provider's URL. */
   private async downloadRunFile(key: string, url: string): Promise<void> {
-    const { logGeneration } = this;
+    const { runFileGeneration } = this;
     const errors = new Map(this.runFileErrors);
     errors.delete(key);
     this.runFileErrors = errors;
@@ -1172,7 +1179,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       const link = await ECCClientGa4ghWesRun.withTimeout(
         provider.getDownloadUrl(url)
       );
-      if (logGeneration !== this.logGeneration) return;
+      if (runFileGeneration !== this.runFileGeneration) return;
       if (!isHttpUrl(link)) {
         throw new Error("the provider returned no http or https URL");
       }
@@ -1184,7 +1191,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       anchor.click();
       anchor.remove();
     } catch (err) {
-      if (logGeneration !== this.logGeneration) return;
+      if (runFileGeneration !== this.runFileGeneration) return;
       this.runFileErrors = new Map(this.runFileErrors).set(
         key,
         `Download failed: ${errorMessage(err)}`
@@ -1667,7 +1674,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
         ${this.refreshError !== undefined
           ? ECCClientGa4ghWesRun.renderNotice(
               "refresh-error",
-              `The run couldn't be loaded again: ${this.refreshError} It is shown as last loaded.`,
+              `The run couldn't be loaded again (${this.refreshError}); it is shown as last loaded.`,
               true
             )
           : nothing}
