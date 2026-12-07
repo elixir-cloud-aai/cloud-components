@@ -45,9 +45,12 @@ export interface WesOutputProvider {
    * those it accepts and whose scheme is on the allow-list; without this
    * method it offers none. Accept only URIs that `fetchOutput()` and
    * `getDownloadUrl()` can serve with the deployment's credentials (e.g.
-   * the service's own origin and path), as the logs come from the run.
+   * the service's own origin and path, and the run shown), as the logs
+   * come from the run.
    *
    * @param uri - The URL as it appears in the logs.
+   * @param context - Where the URL was found: `runId`, the ID of the run
+   *   whose logs name it (e.g. to accept only that run's files).
    */
-  accepts?(uri: string): boolean;
+  accepts?(uri: string, context: { runId: string }): boolean;
 }

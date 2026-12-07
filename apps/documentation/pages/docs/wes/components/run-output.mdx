@@ -123,7 +123,7 @@ interface WesOutputProvider {
   fetchOutput(uri: string, init?: { signal?: AbortSignal }): Promise<Response>;
   getDownloadUrl(uri: string): Promise<string>;
   // Optional: URIs outside the outputs that the provider handles
-  accepts?(uri: string): boolean;
+  accepts?(uri: string, context: { runId: string }): boolean;
 }
 ```
 

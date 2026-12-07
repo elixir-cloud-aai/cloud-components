@@ -163,14 +163,7 @@ export class RestWesProvider implements WesProvider {
     const response = sameOrigin
       ? await this.fetch(target.href)
       : await fetch(target.href, { credentials: "omit" });
-    if (!response.ok) {
-      throw new HttpError(
-        response.status,
-        `HTTP ${response.status}${
-          response.statusText ? `: ${response.statusText}` : ""
-        }`
-      );
-    }
+    if (!response.ok) throw HttpError.fromResponse(response);
     return response.text();
   }
 

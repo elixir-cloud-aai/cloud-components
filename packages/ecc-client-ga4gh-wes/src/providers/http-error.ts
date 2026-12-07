@@ -17,6 +17,16 @@ export class HttpError extends Error {
     this.name = "HttpError";
     this.status = status;
   }
+
+  /** The error of a response that isn't `ok`: `HTTP <status>[: <text>]`. */
+  static fromResponse(response: Response): HttpError {
+    return new HttpError(
+      response.status,
+      `HTTP ${response.status}${
+        response.statusText ? `: ${response.statusText}` : ""
+      }`
+    );
+  }
 }
 
 /** The HTTP status of an error, if it has one (see `HttpError`). */

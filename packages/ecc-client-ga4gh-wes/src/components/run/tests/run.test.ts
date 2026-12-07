@@ -930,7 +930,11 @@ describe("ecc-client-ga4gh-wes-run refresh", () => {
     await waitUntil(() => tasks(el).length === 2, "no second page");
     await el.refresh();
     await waitUntil(() => tasks(el).length === 1, "not listed again");
-    await waitUntil(() => provider.logs.length === 2, "log not fetched again");
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    // The run had ended: its logs are kept
+    expect(provider.logs).to.have.length(1);
     expect(provider.calls).to.deep.equal([undefined, "p2", undefined]);
     expect(
       (el as unknown as { openTasks: Set<number> }).openTasks.has(0)
@@ -943,17 +947,83 @@ describe("ecc-client-ga4gh-wes-run refresh", () => {
     provider.getRunLog = async () => {
       throw new Error("service down");
     };
+    const tabs = el.shadowRoot?.querySelector("ecc-utils-design-tabs");
     await el.refresh();
     await el.updateComplete;
-    expect(el.shadowRoot?.textContent).to.contain("service down");
-    // The next refresh that succeeds shows the run again
+    // A notice; the run stays shown as it was
+    expect(
+      el.shadowRoot?.querySelector('[data-notice="refresh-error"]')?.textContent
+    ).to.contain("service down");
+    expect(el.shadowRoot?.querySelector("ecc-utils-design-tabs")).to.equal(
+      tabs
+    );
+    // The next refresh that succeeds clears the notice
     provider.getRunLog = async () => withStdout("COMPLETE");
     await el.refresh();
     await el.updateComplete;
-    expect(el.shadowRoot?.textContent).to.not.contain("service down");
-    expect(el.shadowRoot?.querySelector("ecc-utils-design-tabs")).to.not.equal(
-      null
+    expect(
+      el.shadowRoot?.querySelector('[data-notice="refresh-error"]')
+    ).to.equal(null);
+  });
+
+  it("keeps the logs of a run that had ended", async () => {
+    const provider = new LogProvider(withStdout("COMPLETE"), ["done"]);
+    const el = await renderRun(provider);
+    await waitUntil(() => stdout(el) === "done", "the log wasn't fetched");
+    await el.refresh();
+    await el.updateComplete;
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(provider.logs).to.have.length(1);
+    expect(stdout(el)).to.equal("done");
+  });
+
+  it("fetches the logs of a running run again, keeping the old text", async () => {
+    const provider = new LogProvider(withStdout("RUNNING"), ["line 1"]);
+    const el = await renderRun(provider);
+    await waitUntil(() => stdout(el) === "line 1", "the log wasn't fetched");
+    let release: ((text: string) => void) | undefined;
+    provider.getLog = (url: string) => {
+      provider.logs.push(url);
+      return new Promise<string>((resolve) => {
+        release = resolve;
+      });
+    };
+    await el.refresh();
+    await waitUntil(() => release !== undefined, "not fetched again");
+    expect(stdout(el)).to.equal("line 1");
+    release?.("line 1\nline 2");
+    await waitUntil(() => stdout(el) === "line 1\nline 2", "not updated");
+  });
+
+  it("drops the tasks of a run that has none any more", async () => {
+    const provider = new LogProvider(
+      {
+        ...runLog("RUNNING", {}),
+        task_logs: [{ name: "align" }],
+      } as unknown as RunLog,
+      []
     );
+    const el = await renderRun(provider);
+    provider.getRunLog = async () => runLog("RUNNING", {});
+    await el.refresh();
+    await el.updateComplete;
+    expect(tasks(el)).to.have.length(0);
+  });
+
+  it("offers a retry when listing the tasks again fails", async () => {
+    const provider = new TaskProvider(byUrl(), {
+      "": { task_logs: [{ id: "t1", name: "align" }] },
+    });
+    const el = await renderTasks(provider);
+    delete provider.pages[""];
+    await el.refresh();
+    await waitUntil(
+      () => el.shadowRoot?.querySelector("[data-tasks-retry]"),
+      "no retry"
+    );
+    expect(tasks(el)).to.have.length(0);
   });
 
   it("fetches the log of a task that takes another's position", async () => {
@@ -1005,20 +1075,41 @@ const runFileProvider = (
   accepts: sinon.spy((uri: string) =>
     uri.startsWith("https://wes.example.org/ga4gh/wes/v1/runs/")
   ),
+  // Spies take the arguments as they are called (`firstCall.args`)
   fetchOutput: sinon.spy(async () => response()),
   getDownloadUrl: sinon.spy(async () => "https://storage.example.org/signed"),
 });
 
 /** A run with one task whose system logs name files. */
-const withSystemLogs = (lines: string[]): RunLog =>
+const withSystemLogs = (lines: string[], state = "COMPLETE"): RunLog =>
   ({
-    ...runLog("COMPLETE", {}),
+    ...runLog(state, {}),
     task_logs: [{ id: "t1", name: "align", system_logs: lines }],
   } as unknown as RunLog);
 
 const runFiles = (el: ECCClientGa4ghWesRun) => [
   ...(el.shadowRoot?.querySelectorAll<HTMLElement>("[data-run-file]") ?? []),
 ];
+
+/** Renders a run and opens its first task (files show for open tasks). */
+async function renderFiles(
+  provider: WesProvider,
+  outputProvider?: WesOutputProvider,
+  allowedSchemes?: string[]
+): Promise<ECCClientGa4ghWesRun> {
+  const el = await renderRun(provider, outputProvider, allowedSchemes);
+  (tasks(el)[0] as HTMLElement & { toggleOpen(): void }).toggleOpen();
+  await el.updateComplete;
+  return el;
+}
+
+const button = (el: ECCClientGa4ghWesRun, name: string) =>
+  runFiles(el)[0].querySelector<HTMLElement>(`[data-run-file-${name}]`);
+
+const content = (el: ECCClientGa4ghWesRun) =>
+  runFiles(el)[0]?.querySelector<HTMLElement & { value: string }>(
+    "[data-run-file-content]"
+  )?.value;
 
 describe("ecc-client-ga4gh-wes-run files in system logs", () => {
   afterEach(() => {
@@ -1029,15 +1120,20 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
     const lines = [
       `provenance: ${RUN_FILE}`,
       "elsewhere: https://other.example.org/x.json.",
-      `again (${RUN_FILE})`,
+      `again (${RUN_FILE}).`,
     ];
-    const el = await renderRun(
+    const provider = runFileProvider();
+    const el = await renderFiles(
       new FakeProvider(withSystemLogs(lines)),
-      runFileProvider()
+      provider
     );
+    // Once, without the punctuation around it
     expect(runFiles(el).map((file) => file.dataset.runFile)).to.deep.equal([
       RUN_FILE,
     ]);
+    expect((provider.accepts.firstCall.args as unknown[])[1]).to.deep.equal({
+      runId: "run-7",
+    });
     // The raw text stays
     expect(
       el.shadowRoot?.querySelector<HTMLElement & { value: string }>(
@@ -1046,9 +1142,31 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
     ).to.equal(lines.join("\n"));
   });
 
+  it("offers files only for open tasks", async () => {
+    const provider = runFileProvider();
+    const el = await renderRun(
+      new FakeProvider(withSystemLogs([RUN_FILE])),
+      provider
+    );
+    expect(runFiles(el)).to.have.length(0);
+    expect(provider.accepts.callCount).to.equal(0);
+  });
+
+  it("offers at most 20 files of a task", async () => {
+    const lines = Array.from(
+      { length: 25 },
+      (_, i) => `https://wes.example.org/ga4gh/wes/v1/runs/run-7/files/f${i}`
+    );
+    const el = await renderFiles(
+      new FakeProvider(withSystemLogs(lines)),
+      runFileProvider()
+    );
+    expect(runFiles(el)).to.have.length(20);
+  });
+
   it("offers nothing if the output provider has no accepts()", async () => {
     const { fetchOutput, getDownloadUrl } = runFileProvider();
-    const el = await renderRun(new FakeProvider(withSystemLogs([RUN_FILE])), {
+    const el = await renderFiles(new FakeProvider(withSystemLogs([RUN_FILE])), {
       fetchOutput,
       getDownloadUrl,
     });
@@ -1056,12 +1174,11 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
   });
 
   it("offers nothing whose scheme isn't allowed", async () => {
-    const provider = runFileProvider();
-    const el = await renderRun(
+    const el = await renderFiles(
       new FakeProvider(
         withSystemLogs(["http://wes.example.org/ga4gh/wes/v1/runs/x/files/y"])
       ),
-      provider
+      runFileProvider()
     );
     expect(runFiles(el)).to.have.length(0);
   });
@@ -1073,7 +1190,7 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
         throw new Error("broken");
       },
     };
-    const el = await renderRun(
+    const el = await renderFiles(
       new FakeProvider(withSystemLogs([RUN_FILE])),
       provider
     );
@@ -1082,30 +1199,81 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
 
   it("shows a file through the output provider", async () => {
     const provider = runFileProvider();
-    const el = await renderRun(
+    const el = await renderFiles(
       new FakeProvider(withSystemLogs([RUN_FILE])),
       provider
     );
-    runFiles(el)[0].querySelector<HTMLElement>("[data-run-file-view]")?.click();
-    const content = () =>
-      runFiles(el)[0].querySelector<HTMLElement & { value: string }>(
-        "[data-run-file-content]"
-      )?.value;
-    await waitUntil(() => content(), "the file wasn't shown");
-    expect(content()).to.equal('{\n  "a": 1\n}');
+    button(el, "view")?.click();
+    await waitUntil(() => content(el), "the file wasn't shown");
+    expect(content(el)).to.equal('{\n  "a": 1\n}');
     expect(provider.fetchOutput.firstCall.args[0]).to.equal(RUN_FILE);
     // Hidden again with the same button
-    runFiles(el)[0].querySelector<HTMLElement>("[data-run-file-view]")?.click();
+    button(el, "view")?.click();
     await el.updateComplete;
-    expect(content()).to.equal(undefined);
+    expect(content(el)).to.equal(undefined);
+  });
+
+  it("shows invalid JSON as it is", async () => {
+    const el = await renderFiles(
+      new FakeProvider(withSystemLogs([RUN_FILE])),
+      runFileProvider(() => new Response("{not json", { status: 200 }))
+    );
+    button(el, "view")?.click();
+    await waitUntil(() => content(el), "the file wasn't shown");
+    expect(content(el)).to.equal("{not json");
+  });
+
+  it("shows the start of a large file, with a hint", async () => {
+    const big = "x".repeat(1024 * 1024 + 10);
+    const el = await renderFiles(
+      new FakeProvider(
+        withSystemLogs([
+          "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files/big.log",
+        ])
+      ),
+      runFileProvider(() => new Response(big, { status: 200 }))
+    );
+    button(el, "view")?.click();
+    await waitUntil(() => content(el), "the file wasn't shown");
+    expect(content(el)).to.have.length(1024 * 1024);
+    expect(runFiles(el)[0].textContent).to.contain("Only the first");
+  });
+
+  it("drops a file that arrives after it was hidden", async () => {
+    let release: ((response: Response) => void) | undefined;
+    let signal: AbortSignal | undefined;
+    const provider = {
+      ...runFileProvider(),
+      fetchOutput: (_uri: string, init?: { signal?: AbortSignal }) => {
+        signal = init?.signal;
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      },
+    };
+    const el = await renderFiles(
+      new FakeProvider(withSystemLogs([RUN_FILE])),
+      provider
+    );
+    button(el, "view")?.click();
+    await waitUntil(() => release !== undefined, "not fetched");
+    button(el, "view")?.click();
+    await el.updateComplete;
+    expect(signal?.aborted).to.equal(true);
+    release?.(new Response('{"late":true}', { status: 200 }));
+    await new Promise((resolve) => {
+      setTimeout(resolve, 50);
+    });
+    expect(content(el)).to.equal(undefined);
+    expect(button(el, "view")?.textContent).to.contain("View");
   });
 
   it("reports a file that can't be fetched", async () => {
-    const el = await renderRun(
+    const el = await renderFiles(
       new FakeProvider(withSystemLogs([RUN_FILE])),
       runFileProvider(() => new Response("", { status: 403 }))
     );
-    runFiles(el)[0].querySelector<HTMLElement>("[data-run-file-view]")?.click();
+    button(el, "view")?.click();
     await waitUntil(
       () => runFiles(el)[0].querySelector("[data-run-file-error]"),
       "no error"
@@ -1115,45 +1283,122 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
     ).to.contain("HTTP 403");
   });
 
-  it("downloads a file by the URL that the output provider returns", async () => {
-    const clicked: string[] = [];
-    sinon
-      .stub(HTMLAnchorElement.prototype, "click")
-      .callsFake(function record(this: HTMLAnchorElement) {
-        clicked.push(this.href);
-        expect(this.hasAttribute("download")).to.equal(true);
-      });
+  it("keeps a file shown on refresh()", async () => {
     const provider = runFileProvider();
-    const el = await renderRun(
-      new FakeProvider(withSystemLogs([RUN_FILE])),
-      provider
-    );
-    runFiles(el)[0]
-      .querySelector<HTMLElement>("[data-run-file-download]")
-      ?.click();
-    await waitUntil(() => clicked.length === 1, "no download");
-    expect(provider.getDownloadUrl.firstCall.args[0]).to.equal(RUN_FILE);
-    expect(clicked[0]).to.equal("https://storage.example.org/signed");
+    const wes = new FakeProvider(withSystemLogs([RUN_FILE], "RUNNING"));
+    const el = await renderFiles(wes, provider);
+    button(el, "view")?.click();
+    await waitUntil(() => content(el), "the file wasn't shown");
+    await el.refresh();
+    await el.updateComplete;
+    expect(content(el)).to.equal('{\n  "a": 1\n}');
   });
 
-  it("refuses download URLs that aren't http or https", async () => {
-    const click = sinon.stub(HTMLAnchorElement.prototype, "click");
+  it("aborts files that load when the element is removed", async () => {
+    let signal: AbortSignal | undefined;
     const provider = {
       ...runFileProvider(),
-      // eslint-disable-next-line no-script-url
-      getDownloadUrl: async () => "javascript:alert(1)",
+      fetchOutput: (_uri: string, init?: { signal?: AbortSignal }) => {
+        signal = init?.signal;
+        return new Promise<Response>(() => {
+          // never answers
+        });
+      },
     };
-    const el = await renderRun(
+    const el = await renderFiles(
       new FakeProvider(withSystemLogs([RUN_FILE])),
       provider
     );
-    runFiles(el)[0]
-      .querySelector<HTMLElement>("[data-run-file-download]")
-      ?.click();
-    await waitUntil(
-      () => runFiles(el)[0].querySelector("[data-run-file-error]"),
-      "no error"
-    );
-    expect(click.callCount).to.equal(0);
+    button(el, "view")?.click();
+    await waitUntil(() => signal !== undefined, "not fetched");
+    el.remove();
+    expect(signal?.aborted).to.equal(true);
+  });
+
+  describe("download", () => {
+    let clicked: string[];
+
+    beforeEach(() => {
+      clicked = [];
+      sinon
+        .stub(HTMLAnchorElement.prototype, "click")
+        .callsFake(function record(this: HTMLAnchorElement) {
+          clicked.push(this.href);
+          expect(this.hasAttribute("download")).to.equal(true);
+        });
+    });
+
+    it("downloads a file by the URL that the output provider returns", async () => {
+      const provider = runFileProvider();
+      const el = await renderFiles(
+        new FakeProvider(withSystemLogs([RUN_FILE])),
+        provider
+      );
+      button(el, "download")?.click();
+      await waitUntil(() => clicked.length === 1, "no download");
+      expect(provider.getDownloadUrl.firstCall.args[0]).to.equal(RUN_FILE);
+      expect(clicked[0]).to.equal("https://storage.example.org/signed");
+    });
+
+    it("refuses download URLs that aren't http or https", async () => {
+      const provider = {
+        ...runFileProvider(),
+        // eslint-disable-next-line no-script-url
+        getDownloadUrl: async () => "javascript:alert(1)",
+      };
+      const el = await renderFiles(
+        new FakeProvider(withSystemLogs([RUN_FILE])),
+        provider
+      );
+      button(el, "download")?.click();
+      await waitUntil(
+        () => runFiles(el)[0].querySelector("[data-run-file-error]"),
+        "no error"
+      );
+      expect(clicked).to.deep.equal([]);
+    });
+
+    it("reports a download URL that can't be had", async () => {
+      const provider = {
+        ...runFileProvider(),
+        getDownloadUrl: async () => {
+          throw new Error("no link");
+        },
+      };
+      const el = await renderFiles(
+        new FakeProvider(withSystemLogs([RUN_FILE])),
+        provider
+      );
+      button(el, "download")?.click();
+      await waitUntil(
+        () => runFiles(el)[0].querySelector("[data-run-file-error]"),
+        "no error"
+      );
+      expect(
+        runFiles(el)[0].querySelector("[data-run-file-error]")?.textContent
+      ).to.contain("Download failed: no link");
+    });
+
+    it("drops a download URL of an earlier run", async () => {
+      let release: ((url: string) => void) | undefined;
+      const provider = {
+        ...runFileProvider(),
+        getDownloadUrl: () =>
+          new Promise<string>((resolve) => {
+            release = resolve;
+          }),
+      };
+      const wes = new FakeProvider(withSystemLogs([RUN_FILE]));
+      const el = await renderFiles(wes, provider);
+      button(el, "download")?.click();
+      await waitUntil(() => release !== undefined, "not asked");
+      el.runId = "run-8";
+      await el.updateComplete;
+      release?.("https://storage.example.org/late");
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+      expect(clicked).to.deep.equal([]);
+    });
   });
 });

@@ -60,6 +60,9 @@ type RunFileView =
   | { status: "text"; text: string; extension: string; truncated: boolean }
   | { status: "error"; message: string };
 
+/** The text of a log while it is fetched */
+const LOG_LOADING = "Loading...";
+
 const errorMessage = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
@@ -146,6 +149,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private runFileRequests = new Map<string, AbortController>();
   // Number of the latest clearing of the logs, to drop earlier answers
   private logGeneration = 0;
+  // Keys of logs to fetch again when they are next shown (after refresh())
+  private staleLogs = new Set<string>();
+  // Why the latest refresh() failed; the run stays shown
+  @state() private refreshError?: string;
   // The run's tasks: inline `task_logs`, or the pages listed so far from
   // `task_logs_url` (WES 1.1)
   @state() private tasks: TaskLog[] = [];
@@ -229,7 +236,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       }
     } catch (err) {
       if (current()) {
-        this.outputsError = err instanceof Error ? err.message : String(err);
+        this.outputsError = errorMessage(err);
       }
     } finally {
       if (current()) this.normalising = false;
@@ -304,10 +311,23 @@ export class ECCClientGa4ghWesRun extends LitElement {
     this.logGeneration += 1;
     this.logContents = {};
     this.pendingLogs = new Set();
+    this.staleLogs = new Set();
+    this.clearRunFiles();
+  }
+
+  /** Hides the files of system logs that are shown, aborting their loads. */
+  private clearRunFiles(): void {
     this.runFileRequests.forEach((controller) => controller.abort());
     this.runFileRequests = new Map();
     this.runFileViews = new Map();
     this.runFileErrors = new Map();
+  }
+
+  disconnectedCallback(): void {
+    // Nothing loads for an element that isn't shown; views that were
+    // loading would otherwise stay "Loading..." when it is shown again
+    this.clearRunFiles();
+    super.disconnectedCallback();
   }
 
   private initializeProvider(): void {
@@ -365,11 +385,15 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   /**
-   * Loads the run log again in place: the tabs and the open tasks stay,
-   * logs (also those that weren't available yet) and files are fetched
-   * again when they are shown, and tasks listed from `task_logs_url` are
-   * listed again from the first page (pages after it are dropped). Without
-   * a run shown, it loads the run as when the run ID is set.
+   * Loads the run log again in place: the tab, the open tasks and the
+   * files shown stay. Logs that weren't available yet are fetched again;
+   * so are all logs shown while the run hasn't ended (the old text stays
+   * until the new one arrives); logs of a run that had already ended are
+   * kept. Tasks listed from `task_logs_url` are listed again from the
+   * first page (pages after it are dropped). If the run log can't be
+   * loaded, the run stays shown with a notice. Without a run shown, or
+   * while it loads, it (re)starts loading the run as when the run ID is
+   * set.
    */
   async refresh(): Promise<void> {
     const provider = this._provider;
@@ -380,20 +404,39 @@ export class ECCClientGa4ghWesRun extends LitElement {
     this.runLogRequests += 1;
     const request = this.runLogRequests;
     const current = () => request === this.runLogRequests;
+    const ended = this.runEnded();
     try {
       const runLog = await provider.getRunLog(this.runId);
       if (!current()) return;
-      // An error of an earlier refresh is over
-      this.error = null;
+      this.refreshError = undefined;
       this.run = runLog;
-      this.clearLogs();
+      this.markLogsStale(ended);
       this.refreshTasks(runLog);
       this.reportRunLog(runLog);
     } catch (err) {
       if (!current()) return;
-      this.error =
-        err instanceof Error ? err.message : "Failed to load run details";
+      this.refreshError = errorMessage(err);
     }
+  }
+
+  /**
+   * Marks logs to fetch again when they are next shown, keeping their
+   * text until then: those that weren't available yet, and all of them
+   * unless the run had ended before (its logs don't change any more).
+   */
+  private markLogsStale(ended: boolean): void {
+    // Answers to fetches from before the refresh are dropped
+    this.logGeneration += 1;
+    const keys = Object.keys(this.logContents).filter(
+      (key) =>
+        !ended ||
+        this.pendingLogs.has(key) ||
+        // Its answer is dropped with the generation
+        this.logContents[key] === LOG_LOADING
+    );
+    this.staleLogs = new Set(keys);
+    // Fetched again at once: the next render takes them from staleLogs
+    this.requestUpdate();
   }
 
   /** The run's tasks again, after `refresh()`, keeping open tasks open. */
@@ -475,9 +518,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
       if (listing !== this.taskListings) return;
       // A retry lists the first page again, after no tasks
       if (replace) this.setTasks([]);
-      this.tasksNotice = `The run's tasks couldn't be listed: ${
-        err instanceof Error ? err.message : String(err)
-      }`;
+      this.tasksNotice = `The run's tasks couldn't be listed: ${errorMessage(
+        err
+      )}`;
       this.tasksRetry = pageToken ?? null;
     } finally {
       if (listing === this.taskListings) this.tasksLoading = false;
@@ -833,9 +876,13 @@ export class ECCClientGa4ghWesRun extends LitElement {
   ): string {
     if (!raw) return `No ${label}.`;
     const cached = this.logContents[key];
-    if (cached !== undefined) return cached;
+    const stale = this.staleLogs.delete(key);
+    if (cached !== undefined && !stale) return cached;
     if (ECCClientGa4ghWesRun.isProbablyUrl(raw)) {
-      this.logContents = { ...this.logContents, [key]: "Loading..." };
+      // A stale log keeps its text until the new one arrives
+      if (cached === undefined) {
+        this.logContents = { ...this.logContents, [key]: LOG_LOADING };
+      }
       // Fire-and-forget fetch
       this.fetchLogUrlToCache(raw, key);
       return this.logContents[key];
@@ -861,18 +908,16 @@ export class ECCClientGa4ghWesRun extends LitElement {
         text = await this._provider.getLog(url);
       } else {
         const response = await fetch(url, { credentials: "omit" });
-        if (!response.ok) {
-          throw new HttpError(
-            response.status,
-            `HTTP ${response.status}${
-              response.statusText ? `: ${response.statusText}` : ""
-            }`
-          );
-        }
+        if (!response.ok) throw HttpError.fromResponse(response);
         text = await response.text();
       }
       if (!current()) return;
       this.logContents = { ...this.logContents, [key]: text };
+      if (this.pendingLogs.has(key)) {
+        const pending = new Set(this.pendingLogs);
+        pending.delete(key);
+        this.pendingLogs = pending;
+      }
     } catch (err) {
       if (!current()) return;
       // A run that hasn't ended may not have written the log yet: shown
@@ -884,9 +929,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       }
       this.logContents = {
         ...this.logContents,
-        [key]: `Error loading log: ${
-          err instanceof Error ? err.message : String(err)
-        }`,
+        [key]: `Error loading log: ${errorMessage(err)}`,
       };
     }
   }
@@ -906,10 +949,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
   }
 
   /**
-   * Task details beyond those of a log: ID, TES task, system logs, and the
-   * files that the system logs name.
+   * Task details beyond those of a log: ID, TES task, system logs, and,
+   * for an open task, the files that the system logs name.
    */
-  private renderTaskDetails(task: TaskLog, index: number) {
+  private renderTaskDetails(task: TaskLog, index: number, open: boolean) {
     const tesUri = task.tes_uri;
     return html`
       <dl class="flex flex-col gap-2 text-sm mb-4">
@@ -938,7 +981,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
               class="part:h-[150px]"
               disabled
             ></ecc-utils-design-code>
-            ${this.renderRunFiles(index, task.system_logs)}
+            ${open ? this.renderRunFiles(index, task.system_logs) : nothing}
           </div>`
         : nothing}
     `;
@@ -964,7 +1007,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
       if (!found.has(url) && checkOutputUri(url, schemes) === null) {
         let accepted = false;
         try {
-          accepted = provider.accepts(url) === true;
+          accepted =
+            provider.accepts(url, { runId: this.run?.run_id ?? "" }) === true;
         } catch {
           // A provider that fails to decide accepts nothing
         }
@@ -1078,13 +1122,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
         provider.fetchOutput(url, { signal: controller.signal }),
         () => controller.abort()
       );
-      if (!response.ok) {
-        throw new Error(
-          `HTTP ${response.status}${
-            response.statusText ? ` ${response.statusText}` : ""
-          }`
-        );
-      }
+      if (!response.ok) throw HttpError.fromResponse(response);
       const { text, truncated } = await ECCClientGa4ghWesRun.withTimeout(
         readLimitedText(response, RUN_FILE_MAX_BYTES),
         () => controller.abort()
@@ -1326,7 +1364,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
               </ecc-utils-design-collapsible-trigger>
               <ecc-utils-design-collapsible-content>
                 <div class="p-4 border border-t-0 rounded-b-md">
-                  ${this.renderTaskDetails(task, index)}
+                  ${this.renderTaskDetails(task, index, open)}
                   ${open ? this.renderLog(task, `task_logs-${index}`) : nothing}
                 </div>
               </ecc-utils-design-collapsible-content>
@@ -1625,6 +1663,14 @@ export class ECCClientGa4ghWesRun extends LitElement {
     return html`
       <div class="space-y-4">
         <slot name="header">${this.renderRunHeader()}</slot>
+
+        ${this.refreshError !== undefined
+          ? ECCClientGa4ghWesRun.renderNotice(
+              "refresh-error",
+              `The run couldn't be loaded again: ${this.refreshError} It is shown as last loaded.`,
+              true
+            )
+          : nothing}
 
         <ecc-utils-design-tabs
           default-value="overview"
