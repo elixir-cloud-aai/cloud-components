@@ -9,6 +9,7 @@ import {
   ErrorResponse,
   TaskListResponse,
 } from "./wes-provider.js";
+import { HttpError } from "./http-error.js";
 
 /**
  * REST API implementation of WesProvider
@@ -148,6 +149,7 @@ export class RestWesProvider implements WesProvider {
    * Fetches the text of a log. URLs on the service's origin go through
    * `fetch` (and so get what a subclass adds, e.g. `Authorization`); other
    * origins are fetched without credentials. Only http(s) URLs are fetched.
+   * Responses that aren't `ok` throw an `HttpError` with their status.
    */
   async getLog(url: string): Promise<string> {
     // A relative base URL (e.g. behind a same-origin proxy) is relative to
@@ -161,13 +163,7 @@ export class RestWesProvider implements WesProvider {
     const response = sameOrigin
       ? await this.fetch(target.href)
       : await fetch(target.href, { credentials: "omit" });
-    if (!response.ok) {
-      throw new Error(
-        `HTTP ${response.status}${
-          response.statusText ? `: ${response.statusText}` : ""
-        }`
-      );
-    }
+    if (!response.ok) throw HttpError.fromResponse(response);
     return response.text();
   }
 
