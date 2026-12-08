@@ -1311,9 +1311,13 @@ export class ECCClientGa4ghWesRun extends LitElement {
     // refresh() lists the tasks again) gets its own log, not the cached one;
     // and a task that has ended since gets it again, judged as ended (a
     // fetch started before the new task list arrived judged it as running)
-    const key = `${keyPrefix}-${stream.stream} ${raw ?? ""}${
-      isTask && log.end_time ? " ended" : ""
-    }`;
+    // (serialised, so that no value can make two keys alike)
+    const key = JSON.stringify([
+      keyPrefix,
+      stream.stream,
+      raw ?? null,
+      isTask && !!log.end_time,
+    ]);
     if (!raw) {
       if (!ended()) note = "pending";
       // A task without a start time never ran (e.g. a system error first)

@@ -99,7 +99,7 @@ Both streams of a log (`stdout` and `stderr`), in the run log and in task logs, 
 | A task that has ended without a start time (it never started, e.g. a system error first), and the stream has no value | "No output: the task didn't run." |
 | The log was loaded and is empty (or holds only whitespace) | "The log is empty." |
 
-A task has ended when the run has, or when it has an end time. Other errors show "Error loading log" too. The component tells a 404 by the `status` of the error that `getLog()` throws (`HttpError` with `RestWesProvider`; see [Providers](/docs/wes/providers#getlog)). Each note has `data-log-note` (`pending`, `missing`, `not-run` or `empty`) and `data-log-stream` (`stdout` or `stderr`), and notes of logs not available yet also `data-log-pending`.
+A stream has no value when it is absent or an empty string (WES servers often send `""` for a field they leave unset). A task has ended when the run has, or when it has an end time; one without a start time counts as never started, as the WES task log names no other sign of it. Other errors show "Error loading log" too. The component tells a 404 by the `status` of the error that `getLog()` throws (`HttpError` with `RestWesProvider`; see [Providers](/docs/wes/providers#getlog)). Each note has `data-log-note` (`pending`, `missing`, `not-run` or `empty`) and `data-log-stream` (`stdout` or `stderr`), and notes of logs not available yet also `data-log-pending`.
 
 ### Files in system logs
 

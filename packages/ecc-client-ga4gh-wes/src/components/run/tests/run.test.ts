@@ -1788,6 +1788,26 @@ describe("ecc-client-ga4gh-wes-run log streams", () => {
     );
   });
 
+  it("shows a task's new inline log when it ends with other text", async () => {
+    const provider = new FakeProvider(
+      withTask("COMPLETE", {
+        start_time: "2026-12-07T10:00:00Z",
+        stdout: "x ended",
+      })
+    );
+    const el = await renderOpenTask(provider);
+    expect(stdout(el)).to.equal("x ended");
+    provider.getRunLog = async () =>
+      withTask("COMPLETE", {
+        start_time: "2026-12-07T10:00:00Z",
+        end_time: "2026-12-07T10:01:00Z",
+        stdout: "x",
+      });
+    await el.refresh();
+    await el.updateComplete;
+    expect(stdout(el)).to.equal("x");
+  });
+
   it("takes a log of only whitespace as empty", async () => {
     const el = await renderRun(
       new LogProvider(withRunLog("COMPLETE", { stdout: STDOUT }), ["\n"])
