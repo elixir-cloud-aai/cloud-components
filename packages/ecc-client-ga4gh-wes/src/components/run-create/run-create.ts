@@ -34,6 +34,17 @@ import "@elixir-cloud/design/components/code/index.js";
 export type { TrsToolVersionRef };
 
 /**
+ * Attribute converter of boolean properties that default to `true`:
+ * `type: Boolean` can't turn them off from HTML (any attribute value is
+ * `true`), so only `"false"` (in any case) does; `false` reflects as
+ * `"false"`, `true` as an empty attribute
+ */
+const trueUnlessFalse = {
+  fromAttribute: (value: string | null) => value?.toLowerCase() !== "false",
+  toAttribute: (value: boolean) => (value ? "" : "false"),
+};
+
+/**
  * @summary Component for submitting workflow runs to a WES service
  * @since 0.1.0
  *
@@ -93,7 +104,11 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   @property({ type: String, reflect: true, attribute: "default-workflow-type" })
   defaultWorkflowType: WorkflowType = "CWL";
 
-  @property({ type: Boolean, reflect: true, attribute: "allow-file-upload" })
+  @property({
+    reflect: true,
+    attribute: "allow-file-upload",
+    converter: trueUnlessFalse,
+  })
   allowFileUpload = true;
 
   @property({ attribute: false }) provider?: WesProvider;

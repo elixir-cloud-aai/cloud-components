@@ -1,3 +1,5 @@
+// The fixtures are template source text, with `${...}` in plain strings
+/* eslint-disable no-template-curly-in-string */
 // Checks that every camelCase Lit property of the packages names its
 // kebab-case attribute; run with `node --test scripts/property-attributes.test.js`
 //
@@ -13,8 +15,9 @@
 // on an `ecc-` element (`<ecc-x isActive>`, `?isActive=${...}`) is read in
 // lower case and so never reaches its property; such markup uses the
 // kebab-case attribute or a property binding (`.isActive=${...}`).
-// The markup check is a scanner, not a parser: braces inside strings in
-// `${...}` expressions can hide the attributes after them.
+// The markup check is a scanner, not a parser: it skips strings and
+// template literals in `${...}` expressions, but not regular expressions or
+// comments in them.
 
 const assert = require("assert");
 const fs = require("fs");
@@ -58,27 +61,64 @@ function allSources(dir) {
 // The opening tags of `ecc-` elements in a text, with the expressions of
 // template literals (`${...}`) blanked, so that a `>` in them doesn't end
 // the tag: [offset, tag text]
+// The index of the quote that ends the string starting at `i`
+function stringEnd(text, i) {
+  let j = i + 1;
+  while (j < text.length && text[j] !== text[i]) j += text[j] === "\\" ? 2 : 1;
+  return j;
+}
+
+// The index of the backtick that ends the template literal starting at `i`
+function templateEnd(text, i) {
+  let j = i + 1;
+  while (j < text.length && text[j] !== "`") {
+    if (text[j] === "\\") j += 2;
+    // eslint-disable-next-line no-use-before-define
+    else if (text.startsWith("${", j)) j = expressionEnd(text, j + 2) + 1;
+    else j += 1;
+  }
+  return j;
+}
+
+// The index of the `}` that ends the expression of a `${` before `i`;
+// strings and template literals in it are skipped
+function expressionEnd(text, i) {
+  let depth = 0;
+  let j = i;
+  while (j < text.length) {
+    const c = text[j];
+    if (c === '"' || c === "'") j = stringEnd(text, j);
+    else if (c === "`") j = templateEnd(text, j);
+    else if (c === "{") depth += 1;
+    else if (c === "}") {
+      if (depth === 0) return j;
+      depth -= 1;
+    }
+    j += 1;
+  }
+  return j;
+}
+
 function eccTags(text) {
   const tags = [];
   const start = /<ecc-[a-z0-9-]+/g;
   let match = start.exec(text);
   while (match) {
     let i = match.index + match[0].length;
-    let depth = 0;
     let tag = match[0];
-    while (i < text.length && (depth > 0 || text[i] !== ">")) {
+    while (i < text.length && text[i] !== ">") {
       if (text.startsWith("${", i)) {
-        depth += 1;
+        i = expressionEnd(text, i + 2);
+      } else if (text[i] === '"' || text[i] === "'") {
+        // A quoted value, with expressions in it: a `>` in it doesn't end
+        // the tag, and the check ignores its content
+        const quote = text[i];
         i += 1;
-      } else if (depth > 0 && text[i] === "{") depth += 1;
-      else if (depth > 0 && text[i] === "}") depth -= 1;
-      else if (depth === 0 && (text[i] === '"' || text[i] === "'")) {
-        // A quoted value: a `>` in it doesn't end the tag
-        const end = text.indexOf(text[i], i + 1);
-        const stop = end === -1 ? text.length - 1 : end;
-        tag += text.slice(i, stop + 1);
-        i = stop;
-      } else if (depth === 0) tag += text[i];
+        while (i < text.length && text[i] !== quote) {
+          i = text.startsWith("${", i) ? expressionEnd(text, i + 2) + 1 : i + 1;
+        }
+        tag += '""';
+      } else tag += text[i];
       i += 1;
     }
     tags.push([match.index, tag]);
@@ -123,7 +163,10 @@ function attributeOption(call) {
     return options;
   }
   const option = options.properties.find(
-    (p) => ts.isPropertyAssignment(p) && p.name.getText() === "attribute"
+    (p) =>
+      ts.isPropertyAssignment(p) &&
+      (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) &&
+      p.name.text === "attribute"
   );
   return option ? option.initializer : null;
 }
@@ -191,6 +234,7 @@ test("a camelCase property without an attribute is reported", () => {
     "  @property() name = '';",
     "  @property({ attribute: true }) fooBar = '';",
     "  @property({ ...opts }) barBaz = '';",
+    '  @property({ "attribute": "quo-ted" }) quoTed = "";',
     "}",
   ].join("\n");
   assert.deepStrictEqual(problems("a.ts", text), [
@@ -212,6 +256,8 @@ test("camelCase attributes in markup are reported", () => {
     '    run-id="x"',
     '    value="const readOnly = true;"',
     '    label="a > b" fooBar',
+    '    .v=${a + "}"} .w=${`}${"{"}`} barBaz',
+    '    title="${a ? \'>\' : "}"}" bazQux',
     "  ></ecc-a-c>",
     '  <div someThing="x"></div>`',
   ].join("\n");
@@ -219,6 +265,8 @@ test("camelCase attributes in markup are reported", () => {
     "a.ts:1: isActive on ecc-a-b is read as isactive; use is-active or .isActive",
     "a.ts:2: ?isActive on ecc-a-c is read as isactive; use ?is-active or .isActive",
     "a.ts:2: fooBar on ecc-a-c is read as foobar; use foo-bar or .fooBar",
+    "a.ts:2: barBaz on ecc-a-c is read as barbaz; use bar-baz or .barBaz",
+    "a.ts:2: bazQux on ecc-a-c is read as bazqux; use baz-qux or .bazQux",
   ]);
 });
 

@@ -43,6 +43,13 @@ const cases: [string, string, string, string, unknown][] = [
     true,
   ],
   [
+    "ecc-client-ga4gh-wes-run-create",
+    "allow-file-upload",
+    "false",
+    "allowFileUpload",
+    false,
+  ],
+  [
     "ecc-client-ga4gh-wes-runs",
     "base-url",
     "https://example.org/api",
