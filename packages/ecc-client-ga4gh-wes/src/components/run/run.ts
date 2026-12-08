@@ -7,6 +7,7 @@ import {
   RunLog,
   State,
   Log,
+  LogText,
   TaskLog,
 } from "../../providers/wes-provider.js";
 import type { EccRunLogChangedEvent } from "../../events/ecc-run-log-changed.js";
@@ -190,6 +191,13 @@ export class ECCClientGa4ghWesRun extends LitElement {
   @state() private loading = false;
   @state() private error: string | null = null;
   @state() private logContents: Record<string, string> = {};
+  // Logs of which only the end is shown: the bytes shown and, if known,
+  // the size of the whole log
+  @state() private logExtents: Record<
+    string,
+    { shown: number; size?: number }
+  > = {};
+
   // Keys of the logs that a run that hasn't ended doesn't have yet (404)
   @state() private pendingLogs: ReadonlySet<string> = new Set();
   // Files named in system logs that are shown, and their download errors,
@@ -371,6 +379,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private clearLogs(): void {
     this.logGeneration += 1;
     this.logContents = {};
+    this.logExtents = {};
     this.pendingLogs = new Set();
     this.staleLogs = new Set();
     this.clearRunFiles();
@@ -1003,9 +1012,16 @@ export class ECCClientGa4ghWesRun extends LitElement {
       !previous.startsWith(LOG_ERROR);
     try {
       let text: string;
+      let extent: LogText | undefined;
       if (this._provider?.getLog) {
         // E.g. with the service's authorization for its own log URLs
-        text = await this._provider.getLog(url);
+        const answer = await this._provider.getLog(url);
+        if (typeof answer === "string") {
+          text = answer;
+        } else {
+          extent = answer;
+          text = String(answer?.text ?? "");
+        }
       } else {
         const response = await fetch(url, { credentials: "omit" });
         if (!response.ok) throw HttpError.fromResponse(response);
@@ -1013,6 +1029,19 @@ export class ECCClientGa4ghWesRun extends LitElement {
       }
       if (!current()) return;
       this.logContents = { ...this.logContents, [key]: text };
+      const extents = { ...this.logExtents };
+      delete extents[key];
+      if (extent?.truncated === true) {
+        const { size } = extent;
+        extents[key] = {
+          shown: new TextEncoder().encode(text).length,
+          size:
+            typeof size === "number" && Number.isFinite(size) && size >= 0
+              ? size
+              : undefined,
+        };
+      }
+      this.logExtents = extents;
       if (this.pendingLogs.has(key)) {
         const pending = new Set(this.pendingLogs);
         pending.delete(key);
@@ -1363,9 +1392,27 @@ export class ECCClientGa4ghWesRun extends LitElement {
       // loading is LOG_LOADING, and a pending log is caught above
       else if (value.trim() === "") note = "empty";
     }
+    const extent = note ? undefined : this.logExtents[key];
+    // The whole log, through the output provider, once it is there
+    const downloadable =
+      !!raw && note !== "pending" && this.runFileUrls([raw]).includes(raw);
+    const downloadKey = `log ${key}`;
+    const downloadError = this.runFileErrors.get(downloadKey);
     return html`${ECCClientGa4ghWesRun.renderLogHint(raw)}
       <div>
-        <h4 class="font-medium mb-2">${stream.heading}</h4>
+        <div class="flex flex-row items-center justify-between gap-2 mb-2">
+          <h4 class="font-medium">${stream.heading}</h4>
+          ${downloadable
+            ? html`<ecc-utils-design-button
+                size="sm"
+                variant="outline"
+                data-log-download
+                data-log-stream=${stream.stream}
+                @click=${() => this.downloadRunFile(downloadKey, raw)}
+                >Download</ecc-utils-design-button
+              >`
+            : nothing}
+        </div>
         ${note
           ? ECCClientGa4ghWesRun.renderLogNote(stream, note)
           : html`<ecc-utils-design-code
@@ -1376,7 +1423,36 @@ export class ECCClientGa4ghWesRun extends LitElement {
               class="part:h-[300px]"
               disabled
             ></ecc-utils-design-code>`}
+        ${extent
+          ? html`<p
+              class="text-xs text-muted-foreground mt-1"
+              data-log-truncated
+              data-log-stream=${stream.stream}
+            >
+              ${ECCClientGa4ghWesRun.truncationText(extent)}
+            </p>`
+          : nothing}
+        ${downloadError
+          ? html`<p
+              class="text-sm text-destructive mt-1"
+              data-log-download-error
+              data-log-stream=${stream.stream}
+            >
+              ${downloadError}
+            </p>`
+          : nothing}
       </div>`;
+  }
+
+  /** What a pane says when it shows only the end of a log. */
+  private static truncationText(extent: {
+    shown: number;
+    size?: number;
+  }): string {
+    const kib = (bytes: number) => Math.round(bytes / 1024);
+    return extent.size === undefined
+      ? "Showing only the end of the log."
+      : `Showing the last ${kib(extent.shown)} KiB of ${kib(extent.size)} KiB.`;
   }
 
   private renderLog(log: Log, keyPrefix: string, isTask = false) {

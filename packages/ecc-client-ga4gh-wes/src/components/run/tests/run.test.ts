@@ -7,6 +7,7 @@ import { HttpError } from "../../../providers/http-error.js";
 import type { WesOutputProvider } from "../../../providers/wes-output-provider.js";
 import type { ECCClientGa4ghWesRun } from "../run.js";
 import type {
+  LogText,
   RunLog,
   TaskListResponse,
   WesProvider,
@@ -469,7 +470,7 @@ class TaskProvider extends FakeProvider {
     return page;
   }
 
-  async getLog(url: string) {
+  async getLog(url: string): Promise<string | LogText> {
     this.logs.push(url);
     return `log of ${url}`;
   }
@@ -782,9 +783,9 @@ const withStdout = (state: string): RunLog =>
 
 /** A provider whose `getLog()` answers with `answers`, one per call. */
 class LogProvider extends TaskProvider {
-  answers: (string | Error)[];
+  answers: (string | LogText | Error)[];
 
-  constructor(log: RunLog, answers: (string | Error)[]) {
+  constructor(log: RunLog, answers: (string | LogText | Error)[]) {
     super(log, {});
     this.answers = answers;
   }
@@ -2046,5 +2047,100 @@ describe("ecc-client-ga4gh-wes-run outputs without a schema", () => {
     expect(shownWithSchema(el)).to.deep.equal([]);
     el.runId = "run-8";
     await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+  });
+});
+
+/** The note that a log pane shows only the end of its log, if any. */
+const truncatedNote = (el: ECCClientGa4ghWesRun, stream = "stdout") =>
+  el.shadowRoot?.querySelector<HTMLElement>(
+    `[data-log-truncated][data-log-stream="${stream}"]`
+  );
+
+/** The Download button of a log pane, if any. */
+const logDownload = (el: ECCClientGa4ghWesRun, stream = "stdout") =>
+  el.shadowRoot?.querySelector<HTMLElement>(
+    `[data-log-download][data-log-stream="${stream}"]`
+  );
+
+describe("ecc-client-ga4gh-wes-run whole logs", () => {
+  const LOG_URL = "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files/log";
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("says when a log shows only its end, with sizes", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), [
+        { text: "x".repeat(64 * 1024), size: 200 * 1024, truncated: true },
+      ])
+    );
+    await waitUntil(() => truncatedNote(el), "no note");
+    expect(truncatedNote(el)?.textContent?.trim()).to.equal(
+      "Showing the last 64 KiB of 200 KiB."
+    );
+    expect(stdout(el)).to.equal("x".repeat(64 * 1024));
+  });
+
+  it("says so without the size if the provider doesn't know it", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), [
+        { text: "tail", truncated: true },
+      ])
+    );
+    await waitUntil(() => truncatedNote(el), "no note");
+    expect(truncatedNote(el)?.textContent?.trim()).to.equal(
+      "Showing only the end of the log."
+    );
+  });
+
+  it("says nothing for a whole log, also given as an object", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), [
+        { text: "all", size: 3 },
+      ])
+    );
+    await waitUntil(() => stdout(el) === "all", "not shown");
+    expect(truncatedNote(el)?.textContent).to.equal(undefined);
+  });
+
+  it("downloads a log that the output provider accepts", async () => {
+    const clicked: string[] = [];
+    sinon
+      .stub(HTMLAnchorElement.prototype, "click")
+      .callsFake(function record(this: HTMLAnchorElement) {
+        clicked.push(this.href);
+      });
+    const outputProvider = runFileProvider();
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), ["log"]),
+      outputProvider
+    );
+    await waitUntil(() => logDownload(el), "no button");
+    expect(outputProvider.accepts.calledWith(LOG_URL)).to.equal(true);
+    logDownload(el)?.click();
+    await waitUntil(() => clicked.length === 1, "no download");
+    expect(outputProvider.getDownloadUrl.firstCall.args[0]).to.equal(LOG_URL);
+    expect(clicked[0]).to.equal("https://storage.example.org/signed");
+  });
+
+  it("offers no download for a log the output provider doesn't accept", async () => {
+    const el = await renderRun(
+      new LogProvider(
+        withRunLog("COMPLETE", { stdout: "https://other.example.org/log" }),
+        ["log"]
+      ),
+      runFileProvider()
+    );
+    await waitUntil(() => stdout(el) === "log", "not shown");
+    expect(logDownload(el)?.textContent).to.equal(undefined);
+  });
+
+  it("offers no download without an output provider", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), ["log"])
+    );
+    await waitUntil(() => stdout(el) === "log", "not shown");
+    expect(logDownload(el)?.textContent).to.equal(undefined);
   });
 });

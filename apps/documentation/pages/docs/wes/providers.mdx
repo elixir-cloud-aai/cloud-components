@@ -30,7 +30,7 @@ export interface WesProvider {
     pageSize?: number,
     pageToken?: string
   ): Promise<TaskListResponse>;
-  getLog?(url: string): Promise<string>;
+  getLog?(url: string): Promise<string | LogText>;
 }
 ```
 
@@ -174,8 +174,16 @@ listRunTasks(runId: string, pageSize?: number, pageToken?: string): Promise<Task
 Fetches the text of a log URL (`stdout`, `stderr`). Optional in the interface; without it, components fetch logs without credentials. For a response that isn't `ok`, throw an error with its numeric `status`: `RestWesProvider` throws an `HttpError` (exported from `@elixir-cloud/wes/providers`). [`ecc-client-ga4gh-wes-run`](/docs/wes/components/run#logs) shows a 404 for a run or task that hasn't ended as a log that isn't available yet, not as an error. To offer files that system logs name, the [output provider](/docs/wes/components/run#files-in-system-logs) implements `accepts()`. `RestWesProvider` fetches URLs on its base URL's origin through its `fetch` (so a subclass's `Authorization` header goes along), other origins without credentials, and refuses URLs that aren't HTTP(S). A relative base URL is resolved against the page. Redirects are followed: browsers drop `Authorization` and cookies when a redirect leaves the origin, but not other headers, so a subclass that adds its own header (e.g. `X-Api-Key`) should send it only where it belongs, or override `getLog()`.
 
 ```typescript
-getLog(url: string): Promise<string>
+getLog(url: string): Promise<string | LogText>
+
+interface LogText {
+  text: string; // the text shown: the whole log, or its end if truncated
+  size?: number; // size of the whole log in bytes, if known
+  truncated?: boolean; // whether text is only the end of the log
+}
 ```
+
+A plain string is a whole log. A provider that shortens long logs (e.g. to their last 64 KiB, to keep the page responsive) returns a `LogText` with `truncated: true` and, if it knows it, the `size` of the whole log: the run element then says "Showing the last N KiB of M KiB." under the log ("Showing only the end of the log." without `size`). `LogText` is exported from `@elixir-cloud/wes/providers`. `RestWesProvider` returns whole logs as strings.
 
 
 
