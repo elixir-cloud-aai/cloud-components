@@ -2,6 +2,7 @@
 /* eslint-disable no-script-url -- tests that script URLs are refused */
 import { expect } from "@open-wc/testing";
 import {
+  HTML_OUTPUT_MAX_PASSES,
   checkOutputUri,
   delimiterFor,
   htmlSrcdoc,
@@ -347,5 +348,98 @@ describe("htmlSrcdoc", () => {
     expect(parsed.querySelectorAll("[target]").length).to.equal(1);
     expect(parsed.querySelectorAll("[referrerpolicy]").length).to.equal(0);
     expect(parsed.querySelectorAll("a").length).to.equal(3);
+  });
+
+  it("removes link elements, which can contact hosts without a request", () => {
+    const srcdoc = htmlSrcdoc(
+      '<html><head><link rel="preconnect" href="https://a.example/">' +
+        '<link rel="DNS-Prefetch" href="//b.example">' +
+        '<link rel="prefetch" href="https://c.example/x">' +
+        '<link rel="prerender" href="https://d.example/">' +
+        '<link rel="preload" as="image" href="https://e.example/i.png">' +
+        '<link rel="stylesheet" href="https://f.example/s.css">' +
+        '<link rel="icon preconnect" href="https://g.example/">' +
+        "</head><body><p>x</p>" +
+        '<link rel="preconnect" href="https://h.example/">' +
+        '<svg><link rel="preconnect" href="https://i.example/"/></svg>' +
+        "</body></html>"
+    );
+    expect(srcdoc).not.to.match(/\.example/);
+    const parsed = new DOMParser().parseFromString(srcdoc, "text/html");
+    expect(parsed.querySelectorAll("link").length).to.equal(0);
+    expect(parsed.querySelector("p")?.textContent).to.equal("x");
+  });
+
+  it("removes content that isn't cleaned: templates and nested frames", () => {
+    const parsed = new DOMParser().parseFromString(
+      htmlSrcdoc(
+        '<div><template shadowrootmode="open">' +
+          '<link rel="preconnect" href="https://a.example/">' +
+          '<a target="_self" href="https://a.example/x">a</a></template></div>' +
+          '<iframe srcdoc="&lt;link rel=preconnect href=https://b.example/&gt;"></iframe>' +
+          '<object data="https://c.example/"></object>' +
+          '<embed src="https://d.example/"><p>x</p>'
+      ),
+      "text/html"
+    );
+    expect(
+      parsed.querySelectorAll("template, iframe, object, embed").length
+    ).to.equal(0);
+    expect(parsed.documentElement.outerHTML).not.to.match(/\.example/);
+    expect(parsed.querySelector("p")?.textContent).to.equal("x");
+  });
+
+  // Nested forms with MathML parse differently when serialized and parsed
+  // again, as the HTML spec says (the form element pointer): each nesting
+  // changes the markup once more. Engines that follow the spec all do so.
+  const NESTED_FORM = "<form><math><mtext></form><form><mglyph><style></math>";
+  const notice = "This HTML can't be shown safely. Download it instead.";
+
+  it("removes link elements that only parsing the result again makes", () => {
+    // The style's text becomes a link element when parsed again
+    const markup = `${NESTED_FORM}<link rel="preconnect" href="https://a.example/"><p>x</p>`;
+    const once = new DOMParser().parseFromString(markup, "text/html");
+    once.querySelectorAll("link").forEach((element) => element.remove());
+    const reparsed = new DOMParser().parseFromString(
+      once.documentElement.outerHTML,
+      "text/html"
+    );
+    expect(
+      reparsed.querySelectorAll("link").length,
+      "precondition: this browser mutates nested forms"
+    ).to.equal(1);
+
+    const parsed = new DOMParser().parseFromString(
+      htmlSrcdoc(markup),
+      "text/html"
+    );
+    expect(parsed.querySelectorAll("link").length).to.equal(0);
+    // The rest is shown, not the notice
+    expect(parsed.querySelector("p")?.textContent).to.equal("x");
+    expect(parsed.body.textContent).not.to.contain(notice);
+  });
+
+  const nestedForms = (count: number) =>
+    `${NESTED_FORM.repeat(
+      count
+    )}<link rel="preconnect" href="https://a.example/"><p>x</p>`;
+
+  it("shows markup that stops changing within the passes", () => {
+    const parsed = new DOMParser().parseFromString(
+      htmlSrcdoc(nestedForms(HTML_OUTPUT_MAX_PASSES - 1)),
+      "text/html"
+    );
+    expect(parsed.querySelectorAll("link").length).to.equal(0);
+    expect(parsed.querySelector("p")?.textContent).to.equal("x");
+    expect(parsed.body.textContent).not.to.contain(notice);
+  });
+
+  it("doesn't show markup that keeps changing when parsed again", () => {
+    const parsed = new DOMParser().parseFromString(
+      htmlSrcdoc(nestedForms(HTML_OUTPUT_MAX_PASSES + 1)),
+      "text/html"
+    );
+    expect(parsed.querySelectorAll("link, form, math").length).to.equal(0);
+    expect(parsed.body.textContent).to.equal(notice);
   });
 });
