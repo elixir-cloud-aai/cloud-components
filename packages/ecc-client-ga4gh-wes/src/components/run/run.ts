@@ -1308,8 +1308,12 @@ export class ECCClientGa4ghWesRun extends LitElement {
     let note: LogNote | undefined;
     let value = "";
     // With the value: a task that takes another's position (e.g. when
-    // refresh() lists the tasks again) gets its own log, not the cached one
-    const key = `${keyPrefix}-${stream.stream} ${raw ?? ""}`;
+    // refresh() lists the tasks again) gets its own log, not the cached one;
+    // and a task that has ended since gets it again, judged as ended (a
+    // fetch started before the new task list arrived judged it as running)
+    const key = `${keyPrefix}-${stream.stream} ${raw ?? ""}${
+      isTask && log.end_time ? " ended" : ""
+    }`;
     if (!raw) {
       if (!ended()) note = "pending";
       // A task without a start time never ran (e.g. a system error first)
@@ -1318,7 +1322,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
     } else {
       value = this.resolveLogContent(raw, key, ended);
       if (this.pendingLogs.has(key)) note = "pending";
-      else if (value === "") note = "empty";
+      // Blank only for a loaded log without text (also only whitespace):
+      // loading is LOG_LOADING, and a pending log is caught above
+      else if (value.trim() === "") note = "empty";
     }
     return html`${ECCClientGa4ghWesRun.renderLogHint(raw)}
       <div>

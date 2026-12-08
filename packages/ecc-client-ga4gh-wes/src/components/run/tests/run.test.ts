@@ -1627,7 +1627,10 @@ describe("ecc-client-ga4gh-wes-run log streams", () => {
         new HttpError(404, "HTTP 404"),
       ])
     );
-    await waitUntil(() => pending(el), "no pending notice");
+    await waitUntil(
+      () => logNote(el, "stderr")?.dataset.logNote === "pending",
+      "no pending notice"
+    );
     expect(logNote(el, "stderr")?.textContent?.trim()).to.equal(
       "Log not available yet."
     );
@@ -1726,5 +1729,88 @@ describe("ecc-client-ga4gh-wes-run log streams", () => {
       );
       expect(logNote(el, stream)?.dataset.logNote).to.equal("not-run");
     }
+  });
+
+  it("says that a task with an end time but no start time didn't run", async () => {
+    const el = await renderOpenTask(
+      new FakeProvider(
+        withTask("RUNNING", { end_time: "2026-12-07T10:01:00Z" })
+      )
+    );
+    expect(logNote(el, "stdout")?.dataset.logNote).to.equal("not-run");
+  });
+
+  it("takes a task of a run that has ended as ended", async () => {
+    const el = await renderOpenTask(
+      new FakeProvider(
+        withTask("COMPLETE", { start_time: "2026-12-07T10:00:00Z" })
+      )
+    );
+    expect(logNote(el, "stdout")?.textContent?.trim()).to.equal(
+      "No standard output."
+    );
+    expect(logNote(el, "stderr")?.dataset.logNote).to.equal("missing");
+  });
+
+  it("says that a running task's log isn't available yet on a 404", async () => {
+    const el = await renderOpenTask(
+      new LogProvider(
+        withTask("RUNNING", {
+          start_time: "2026-12-07T10:00:00Z",
+          stdout: STDOUT,
+        }),
+        [new HttpError(404, "HTTP 404")]
+      )
+    );
+    await waitUntil(
+      () => logNote(el, "stdout")?.dataset.logNote === "pending",
+      "no pending notice"
+    );
+  });
+
+  it("reports a 404 as an error once a running task has ended", async () => {
+    const task = { start_time: "2026-12-07T10:00:00Z", stdout: STDOUT };
+    const provider = new LogProvider(withTask("RUNNING", task), [
+      new HttpError(404, "HTTP 404"),
+      new HttpError(404, "HTTP 404"),
+    ]);
+    const el = await renderOpenTask(provider);
+    await waitUntil(
+      () => logNote(el, "stdout")?.dataset.logNote === "pending",
+      "no pending notice"
+    );
+    provider.getRunLog = async () =>
+      withTask("RUNNING", { ...task, end_time: "2026-12-07T10:01:00Z" });
+    await el.refresh();
+    await waitUntil(
+      () => stdout(el)?.startsWith("Error loading log"),
+      "no error"
+    );
+  });
+
+  it("takes a log of only whitespace as empty", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: STDOUT }), ["\n"])
+    );
+    await waitUntil(
+      () => logNote(el, "stdout")?.dataset.logNote === "empty",
+      "no empty note"
+    );
+  });
+
+  it("says that a task's log is empty", async () => {
+    const el = await renderOpenTask(
+      new LogProvider(
+        withTask("COMPLETE", {
+          start_time: "2026-12-07T10:00:00Z",
+          stdout: STDOUT,
+        }),
+        [""]
+      )
+    );
+    await waitUntil(
+      () => logNote(el, "stdout")?.dataset.logNote === "empty",
+      "no empty note"
+    );
   });
 });

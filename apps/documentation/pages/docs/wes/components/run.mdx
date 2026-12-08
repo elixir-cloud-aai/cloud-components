@@ -97,7 +97,7 @@ Both streams of a log (`stdout` and `stderr`), in the run log and in task logs, 
 | It has ended, and the stream has no value | "No standard output." / "No standard error." |
 | It has ended, and the URL answers 404 | "Error loading log: …" |
 | A task that has ended without a start time (it never started, e.g. a system error first), and the stream has no value | "No output: the task didn't run." |
-| The log was loaded and is empty | "The log is empty." |
+| The log was loaded and is empty (or holds only whitespace) | "The log is empty." |
 
 A task has ended when the run has, or when it has an end time. Other errors show "Error loading log" too. The component tells a 404 by the `status` of the error that `getLog()` throws (`HttpError` with `RestWesProvider`; see [Providers](/docs/wes/providers#getlog)). Each note has `data-log-note` (`pending`, `missing`, `not-run` or `empty`) and `data-log-stream` (`stdout` or `stderr`), and notes of logs not available yet also `data-log-pending`.
 
