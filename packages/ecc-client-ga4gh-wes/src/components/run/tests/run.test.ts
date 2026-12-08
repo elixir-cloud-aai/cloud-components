@@ -2021,6 +2021,18 @@ describe("ecc-client-ga4gh-wes-run outputs without a schema", () => {
     expect(shownWithSchema(el)[0].schema).to.have.property("x-ga4gh-file");
   });
 
+  it("says that outputs of a run that didn't complete may be incomplete", async () => {
+    const el = await renderOutputs(
+      { report: REPORT },
+      { state: "EXECUTOR_ERROR" }
+    );
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+    expect(notice(el, "partial")?.textContent).to.contain("EXECUTOR_ERROR");
+    const complete = await renderOutputs({ report: REPORT });
+    await waitUntil(() => shownWithSchema(complete).length === 1, "not listed");
+    expect(notice(complete, "partial")).to.equal(null);
+  });
+
   it("lists outputs only once the run has ended", async () => {
     const el = await renderOutputs({ report: REPORT }, { state: "RUNNING" });
     expect(rawOutputs(el)).to.contain(REPORT);
