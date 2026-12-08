@@ -110,7 +110,7 @@ System logs can name files of the run by URL, e.g. `provenance: https://wes.exam
 - **View** fetches the file with `fetchOutput()` and shows its text (JSON indented, at most 1 MiB) in a read-only code viewer;
 - **Download** saves it from the URL that `getDownloadUrl()` returns (HTTP(S) only; a string, or a `DownloadLink`, see [Output provider](./run-output#output-provider)).
 
-The raw system logs stay shown as text. As their URLs need the user's login and may not open in a browser on their own, a note above the list (`data-system-logs-hint`) points to the files offered there. Without `accepts()`, no files are offered: a link that the browser opens without the app's credentials would fail. Accept only URLs that your provider can serve with the deployment's credentials (e.g. the service's own origin and path), as system logs come from the run; `runId` is the run whose logs name the URL. For example:
+The raw system logs stay shown as text. As their URLs need the user's login and may not open in a browser on their own, a note under the heading "Files in the system logs" (`data-system-logs-hint`) points to the files offered there. Without `accepts()`, no files are offered: a link that the browser opens without the app's credentials would fail. Accept only URLs that your provider can serve with the deployment's credentials (e.g. the service's own origin and path), as system logs come from the run; `runId` is the run whose logs name the URL. For example:
 
 ```ts showLineNumbers copy filename="accepts.ts"
 const base = new URL('https://wes.example.com/ga4gh/wes/v1');

@@ -72,8 +72,8 @@ export interface CheckedDownloadLink {
 
 /**
  * The URL and expiry of what `WesOutputProvider.getDownloadUrl()`
- * returned: a URL as a string, or a `DownloadLink`. An expiry that isn't a
- * valid date is ignored.
+ * returned: a URL as a string, or a `DownloadLink`, made absolute (relative
+ * to the page). An expiry that isn't a valid date is ignored.
  *
  * @throws Error If there is no `http:` or `https:` URL.
  */
@@ -87,14 +87,17 @@ export function downloadLinkOf(result: unknown): CheckedDownloadLink {
     expiresAt instanceof Date || typeof expiresAt === "string"
       ? new Date(expiresAt)
       : undefined;
+  // Absolute, so that a copied link works outside the page
+  const url = new URL(link.url, document.baseURI).href;
   return date && !Number.isNaN(date.getTime())
-    ? { url: link.url, expiresAt: date }
-    : { url: link.url };
+    ? { url, expiresAt: date }
+    : { url };
 }
 
 /**
  * How long a download link is valid, for the user (e.g. "valid for 15
- * minutes"), from its expiry, if known.
+ * minutes, until 14:15"), from its expiry, if known. Durations are rounded
+ * down, so that a link never seems to last longer than it does.
  */
 export function validityText(
   expiresAt: Date | undefined,
@@ -103,14 +106,24 @@ export function validityText(
   if (!expiresAt) {
     return "valid for a limited time (the provider doesn't say how long)";
   }
-  const minutes = Math.round((expiresAt.getTime() - now.getTime()) / 60000);
+  const left = expiresAt.getTime() - now.getTime();
+  if (left <= 0) return "expired already";
+  const minutes = Math.floor(left / 60000);
   const plural = (count: number, unit: string) =>
     `${count} ${unit}${count === 1 ? "" : "s"}`;
-  if (expiresAt.getTime() <= now.getTime()) return "expired already";
-  if (minutes < 1) return "valid for less than a minute";
-  if (minutes < 60) return `valid for ${plural(minutes, "minute")}`;
+  const until = expiresAt.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (minutes < 1) return `valid for less than a minute, until ${until}`;
+  if (minutes < 60) {
+    return `valid for ${plural(minutes, "minute")}, until ${until}`;
+  }
   if (minutes < 48 * 60) {
-    return `valid for ${plural(Math.round(minutes / 60), "hour")}`;
+    return `valid for ${plural(
+      Math.floor(minutes / 60),
+      "hour"
+    )}, until ${until}`;
   }
   return `valid until ${expiresAt.toLocaleString()}`;
 }

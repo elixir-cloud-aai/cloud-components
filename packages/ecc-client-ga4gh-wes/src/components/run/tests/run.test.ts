@@ -1315,7 +1315,7 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
       runFileProvider()
     );
     const hint = el.shadowRoot?.querySelector("[data-system-logs-hint]");
-    expect(hint?.textContent).to.contain("from the list below");
+    expect(hint?.textContent).to.contain("from this list");
     expect(hint?.textContent).to.contain("login");
   });
 

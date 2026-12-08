@@ -466,6 +466,12 @@ describe("downloadLinkOf", () => {
     ).to.deep.equal({ url: "https://a.example/f", expiresAt: at });
   });
 
+  it("makes a relative URL absolute", () => {
+    expect(downloadLinkOf("/dl?u=1").url).to.equal(
+      new URL("/dl?u=1", document.baseURI).href
+    );
+  });
+
   it("ignores an expiry that isn't a date", () => {
     expect(
       downloadLinkOf({ url: "https://a.example/f", expiresAt: "soon" })
@@ -494,19 +500,20 @@ describe("validityText", () => {
   const now = new Date("2026-12-08T13:00:00Z");
   const after = (ms: number) => new Date(now.getTime() + ms);
   const MINUTE = 60 * 1000;
+  const until = (date: Date) =>
+    date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const check = (ms: number, text: string) => {
+    const at = after(ms);
+    expect(validityText(at, now)).to.equal(`${text}, until ${until(at)}`);
+  };
 
-  it("says how long a link is valid", () => {
-    expect(validityText(after(15 * MINUTE), now)).to.equal(
-      "valid for 15 minutes"
-    );
-    expect(validityText(after(MINUTE), now)).to.equal("valid for 1 minute");
-    expect(validityText(after(20 * 1000), now)).to.equal(
-      "valid for less than a minute"
-    );
-    expect(validityText(after(3 * 60 * MINUTE), now)).to.equal(
-      "valid for 3 hours"
-    );
-    expect(validityText(after(60 * MINUTE), now)).to.equal("valid for 1 hour");
+  it("says how long a link is valid, rounded down", () => {
+    check(15 * MINUTE, "valid for 15 minutes");
+    check(14.9 * MINUTE, "valid for 14 minutes");
+    check(MINUTE, "valid for 1 minute");
+    check(59 * 1000, "valid for less than a minute");
+    check(60 * MINUTE, "valid for 1 hour");
+    check(179 * MINUTE, "valid for 2 hours");
   });
 
   it("gives a date for links valid for days", () => {

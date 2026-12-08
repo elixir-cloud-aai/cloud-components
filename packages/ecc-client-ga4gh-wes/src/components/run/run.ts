@@ -1200,11 +1200,11 @@ export class ECCClientGa4ghWesRun extends LitElement {
     const urls = this.runFileUrls(lines);
     if (urls.length === 0) return nothing;
     return html`<div class="flex flex-col gap-2" data-run-files>
+      <div class="font-medium">Files in the system logs</div>
       <p class="text-xs text-muted-foreground" data-system-logs-hint>
         URLs in the system logs need your login and may not open in a browser on
-        their own: view or download those files from the list below.
+        their own: view or download those files from this list.
       </p>
-      <div class="font-medium">Files in the system logs</div>
       <ul class="flex flex-col gap-2">
         ${urls.map((url) => this.renderRunFile(`${index} ${url}`, url))}
       </ul>

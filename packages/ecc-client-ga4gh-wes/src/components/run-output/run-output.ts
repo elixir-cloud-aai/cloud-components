@@ -467,10 +467,16 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
 
   private toggleCopyMenu(index: number): void {
     this.copyMenu = this.copyMenu === index ? undefined : index;
-    this.linkCopied = undefined;
-    const errors = new Map(this.copyErrors);
-    errors.delete(index);
-    this.copyErrors = errors;
+  }
+
+  /** Closes the copy actions and gives the focus back to Copy. */
+  private async closeCopyMenu(index: number): Promise<void> {
+    if (this.copyMenu !== index) return;
+    this.copyMenu = undefined;
+    await this.updateComplete;
+    this.renderRoot
+      .querySelector<HTMLElement>(`[data-copy][aria-controls="copy-${index}"]`)
+      ?.focus();
   }
 
   /**
@@ -494,6 +500,9 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       ).then((result) => {
         link = downloadLinkOf(result);
         if (!current()) throw new Error("the output changed");
+        if (link.expiresAt && link.expiresAt.getTime() <= Date.now()) {
+          throw new Error("the link has expired already");
+        }
         return link.url;
       });
       await writeClipboard(url);
@@ -681,19 +690,15 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     const error = this.copyErrors.get(index);
     const linkCopied =
       this.linkCopied?.index === index ? this.linkCopied : undefined;
-    const close = () => {
-      if (this.copyMenu === index) this.copyMenu = undefined;
-    };
+    // A disclosure: it stays open until Copy or Escape closes it, so that
+    // the result of a copy stays shown
     return html`<div
       class="relative"
       @keydown=${(event: KeyboardEvent) => {
-        if (event.key === "Escape") close();
-      }}
-      @focusout=${(event: FocusEvent) => {
-        const next = event.relatedTarget;
-        if (!(next instanceof Node && event.currentTarget instanceof Node)) {
-          close();
-        } else if (!event.currentTarget.contains(next)) close();
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          this.closeCopyMenu(index);
+        }
       }}
     >
       <button

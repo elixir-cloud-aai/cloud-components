@@ -591,7 +591,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       const provider = stubProvider();
       provider.getDownloadUrl.callsFake(async () => ({
         url: "https://storage.example.org/signed",
-        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        expiresAt: new Date(Date.now() + 15.5 * 60 * 1000),
       }));
       const el = await render(fileRef(), BAM, provider);
       await openMenu(el);
@@ -647,18 +647,105 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       );
     });
 
-    it("closes the menu on Escape", async () => {
+    it("closes the menu on Escape and focuses Copy", async () => {
       const el = await render(fileRef(), BAM, stubProvider());
       await openMenu(el);
+      const outside = sinon.spy();
+      el.addEventListener("keydown", outside);
+      q(el, "[data-copy-uri]")?.focus();
       q(el, "[data-copy-menu]")?.dispatchEvent(
-        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+        new KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          composed: true,
+        })
       );
-      await el.updateComplete;
+      await waitUntil(() => root(el).activeElement === q(el, "[data-copy]"));
 
       expect(q(el, "[data-copy-menu]")).to.equal(null);
       expect(q(el, "[data-copy]")?.getAttribute("aria-expanded")).to.equal(
         "false"
       );
+      // Escape stays with the menu (e.g. a dialog around it stays open)
+      expect(outside.callCount).to.equal(0);
+    });
+
+    it("closes the menu with Copy and keeps the result", async () => {
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => q(el, "[data-copy-link-status]"));
+      await openMenu(el);
+      expect(q(el, "[data-copy-menu]")).to.equal(null);
+      await openMenu(el);
+
+      expect(q(el, "[data-copy-link-status]")).not.to.equal(null);
+    });
+
+    it("copies a relative download URL as an absolute one", async () => {
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(async () => "/dl?u=1");
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => copied.length === 1);
+
+      expect(copied).to.deep.equal([new URL("/dl?u=1", document.baseURI).href]);
+    });
+
+    it("copies no link that has expired already", async () => {
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(async () => ({
+        url: "https://storage.example.org/signed",
+        expiresAt: new Date(Date.now() - 1000),
+      }));
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => q(el, "[data-copy-link-error]"));
+
+      expect(copied).to.deep.equal([]);
+      expect(q(el, "[data-copy-link-error]")?.textContent).to.contain(
+        "expired already"
+      );
+    });
+
+    it("says why a download link couldn't be had", async () => {
+      const provider = stubProvider();
+      provider.getDownloadUrl.rejects(new Error("expired token"));
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => q(el, "[data-copy-link-error]"));
+
+      expect(copied).to.deep.equal([]);
+      expect(q(el, "[data-copy-link-error]")?.textContent).to.contain(
+        "expired token"
+      );
+    });
+
+    it("drops a link for an output that changed meanwhile", async () => {
+      let release: (url: string) => void = () => undefined;
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(
+        () =>
+          new Promise<string>((resolve) => {
+            release = resolve;
+          })
+      );
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      el.value = "s3://bucket/run/other.bam";
+      await el.updateComplete;
+      release("https://proxy.example.org/dl?old");
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+
+      expect(copied).to.deep.equal([]);
+      expect(q(el, "[data-copy-link-status]")).to.equal(null);
+      expect(q(el, "[data-copy-link-error]")).to.equal(null);
     });
 
     it("downloads by a download link with an expiry", async () => {
