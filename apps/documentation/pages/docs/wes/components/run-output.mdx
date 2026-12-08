@@ -36,7 +36,7 @@ Outputs and schemas are treated as untrusted:
   - all `link` elements: some, such as `preconnect` and `dns-prefetch`, contact hosts without a request that the policy covers, and the policy blocks what the others load;
   - `template` elements, nested frames (`iframe`, `frame`, `frameset`) and plugins (`object`, `embed`), whose content isn't cleaned;
   - `base` elements, `meta` elements with `http-equiv` or `name`, and `target` and `referrerpolicy` attributes, which would override the frame's settings.
-- Parsing cleaned HTML again can change it, so it is cleaned again until it no longer changes. If it still changes after five passes, the preview shows a notice instead; download the file to see it.
+- Parsing cleaned HTML again can change it, so it is cleaned again until it no longer changes. If it still changes after five more passes, the preview shows a notice instead; download the file to see it.
 - Files are only downloaded, never linked, and only for URIs whose scheme is in `allowedSchemes`. Schemes such as `javascript`, `data` and `file` are always refused.
 
 ## Usage
