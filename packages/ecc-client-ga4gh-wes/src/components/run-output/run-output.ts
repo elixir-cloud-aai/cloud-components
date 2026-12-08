@@ -150,6 +150,9 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   /** Number of the latest request for a download link to copy */
   private copyLinkRequest = 0;
 
+  /** Shows a copied link as expired when it expires */
+  private expiryTimer?: ReturnType<typeof setTimeout>;
+
   /** Number of the latest download request per entry */
   private downloadRequests = new Map<number, number>();
 
@@ -161,6 +164,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.loads?.abort();
+    clearTimeout(this.expiryTimer);
   }
 
   connectedCallback(): void {
@@ -457,11 +461,17 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   }
 
   private async copy(index: number, uri: string): Promise<void> {
+    // A pending download link no longer goes to the clipboard
+    this.copyLinkRequest += 1;
     try {
       await navigator.clipboard.writeText(uri);
       this.copied = index;
+      this.linkCopied = undefined;
       setTimeout(() => {
-        if (this.copied === index) this.copied = undefined;
+        // The copy actions keep showing it while they are open
+        if (this.copied === index && this.copyMenu !== index) {
+          this.copied = undefined;
+        }
       }, 1500);
     } catch {
       // Clipboard access denied: the URI stays in the button's tooltip
@@ -494,6 +504,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     // newer click took over
     const current = () =>
       this.loads === loads &&
+      !loads?.signal.aborted &&
       this.copyLinkRequest === request &&
       this.uriAt(index) === uri;
     const errors = new Map(this.copyErrors);
@@ -517,6 +528,13 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       await writeClipboard(url);
       if (!current()) return;
       this.linkCopied = { index, expiresAt: link?.expiresAt };
+      this.copied = undefined;
+      clearTimeout(this.expiryTimer);
+      const left = (link?.expiresAt?.getTime() ?? 0) - Date.now();
+      // Shown as expired when it expires (timers can't wait for days)
+      if (left > 0 && left < 2 ** 31 - 1) {
+        this.expiryTimer = setTimeout(() => this.requestUpdate(), left + 100);
+      }
     } catch (err) {
       if (!current()) return;
       this.copyErrors = new Map(this.copyErrors).set(
@@ -766,8 +784,8 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
                 : nothing}
             </div>
             <p class="px-2 text-xs text-muted-foreground">
-              Opens in a browser without a login, for a limited time: anyone who
-              has the link can download the file until it expires.
+              Opens in a browser without a login: anyone who has the link can
+              download the file, until it expires if it does.
             </p>
             ${error
               ? html`<p

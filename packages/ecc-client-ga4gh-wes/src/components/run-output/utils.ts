@@ -73,25 +73,33 @@ export interface CheckedDownloadLink {
 /**
  * The URL and expiry of what `WesOutputProvider.getDownloadUrl()`
  * returned: a URL as a string, or a `DownloadLink`, made absolute (relative
- * to the page). An expiry that isn't a valid date is ignored.
+ * to the page).
  *
- * @throws Error If there is no `http:` or `https:` URL.
+ * @throws Error If there is no `http:` or `https:` URL, or an expiry that
+ *   isn't a valid date.
  */
 export function downloadLinkOf(result: unknown): CheckedDownloadLink {
   const link = isObject(result) ? result : { url: result };
-  if (!isHttpUrl(link.url)) {
+  // An empty URL would resolve to the page itself
+  if (
+    typeof link.url !== "string" ||
+    link.url.trim() === "" ||
+    !isHttpUrl(link.url)
+  ) {
     throw new Error("the provider returned no http or https URL");
   }
+  // Absolute, so that a copied link works outside the page
+  const url = new URL(link.url, document.baseURI).href;
   const { expiresAt } = link;
+  if (expiresAt === undefined || expiresAt === null) return { url };
   const date =
     expiresAt instanceof Date || typeof expiresAt === "string"
       ? new Date(expiresAt)
       : undefined;
-  // Absolute, so that a copied link works outside the page
-  const url = new URL(link.url, document.baseURI).href;
-  return date && !Number.isNaN(date.getTime())
-    ? { url, expiresAt: date }
-    : { url };
+  if (!date || Number.isNaN(date.getTime())) {
+    throw new Error("the provider returned an invalid expiry");
+  }
+  return { url, expiresAt: date };
 }
 
 /**
@@ -104,7 +112,7 @@ export function validityText(
   now: Date = new Date()
 ): string {
   if (!expiresAt) {
-    return "valid for a limited time (the provider doesn't say how long)";
+    return "expiry unknown (the provider doesn't say)";
   }
   const left = expiresAt.getTime() - now.getTime();
   if (left <= 0) return "expired already";

@@ -472,13 +472,12 @@ describe("downloadLinkOf", () => {
     );
   });
 
-  it("ignores an expiry that isn't a date", () => {
-    expect(
-      downloadLinkOf({ url: "https://a.example/f", expiresAt: "soon" })
-    ).to.deep.equal({ url: "https://a.example/f" });
-    expect(
-      downloadLinkOf({ url: "https://a.example/f", expiresAt: 5 })
-    ).to.deep.equal({ url: "https://a.example/f" });
+  it("refuses an expiry that isn't a date", () => {
+    for (const expiresAt of ["soon", 5]) {
+      expect(() =>
+        downloadLinkOf({ url: "https://a.example/f", expiresAt })
+      ).to.throw("the provider returned an invalid expiry");
+    }
   });
 
   it("refuses what isn't an http or https URL", () => {
@@ -488,6 +487,9 @@ describe("downloadLinkOf", () => {
       { href: "https://a.example/f" },
       null,
       undefined,
+      "",
+      "  ",
+      { url: "" },
     ]) {
       expect(() => downloadLinkOf(result)).to.throw(
         "the provider returned no http or https URL"
@@ -531,7 +533,7 @@ describe("validityText", () => {
 
   it("says so if the provider doesn't tell", () => {
     expect(validityText(undefined, now)).to.equal(
-      "valid for a limited time (the provider doesn't say how long)"
+      "expiry unknown (the provider doesn't say)"
     );
   });
 });

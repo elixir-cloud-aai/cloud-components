@@ -615,7 +615,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
         `https://proxy.example.org/dl?u=${encodeURIComponent(BAM)}`,
       ]);
       expect(q(el, "[data-copy-link-status]")?.textContent).to.contain(
-        "doesn't say how long"
+        "expiry unknown"
       );
     });
 
@@ -747,6 +747,47 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
 
       expect(copied).to.deep.equal(["https://storage.example.org/second"]);
       expect(q(el, "[data-copy-link-error]")).to.equal(null);
+    });
+
+    it("shows only the latest copy, and drops a pending link", async () => {
+      let release: (url: string) => void = () => undefined;
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(
+        () =>
+          new Promise<string>((resolve) => {
+            release = resolve;
+          })
+      );
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      q(el, "[data-copy-uri]")?.click();
+      await waitUntil(() => q(el, "[data-copy-uri-status]"));
+      release("https://storage.example.org/old");
+      await new Promise((resolve) => {
+        setTimeout(resolve, 1600);
+      });
+
+      expect(copied).to.deep.equal([BAM]);
+      expect(q(el, "[data-copy-link-status]")).to.equal(null);
+      // Kept while the actions are open
+      expect(q(el, "[data-copy-uri-status]")).not.to.equal(null);
+    });
+
+    it("shows a copied link as expired when it expires", async () => {
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(async () => ({
+        url: "https://storage.example.org/signed",
+        expiresAt: new Date(Date.now() + 300),
+      }));
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() =>
+        q(el, "[data-copy-link-status]")?.textContent?.includes(
+          "expired already"
+        )
+      );
     });
 
     it("drops a link for an output that changed meanwhile", async () => {

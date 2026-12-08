@@ -109,8 +109,15 @@ export const exampleOutputProvider: WesOutputProvider = {
   fetchOutput: async (uri, init) => fetch(copyOf(uri), init),
   // The copies never expire; the expiry shows how Copy download link
   // reports one of a presigned URL
-  getDownloadUrl: async (uri) => ({
-    url: copyOf(uri),
-    expiresAt: new Date(Date.now() + 15 * 60 * 1000),
-  }),
+  getDownloadUrl: async (uri) => {
+    // A static host serves HTML as a page, not as a download: no links to
+    // the HTML copy, whose script would run on the docs' origin
+    if (/\.html?$/i.test(uri)) {
+      throw new Error('the docs offer no download of HTML files');
+    }
+    return {
+      url: copyOf(uri),
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+    };
+  },
 };
