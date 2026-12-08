@@ -49,7 +49,10 @@ export interface WesOutputProvider {
    * without this method it offers none. Accept only URIs that `fetchOutput()` and
    * `getDownloadUrl()` can serve with the deployment's credentials (e.g.
    * the service's own origin and path, and the run shown), as the logs
-   * come from the run.
+   * and outputs come from the run. Neither the scheme allow-list nor the
+   * element checks hosts: implementations that resolve URIs server-side
+   * (proxies, presigning services) must accept only the deployment's own
+   * storage and DRS hosts and must not follow redirects elsewhere.
    *
    * @param uri - The URL as it appears in the logs or outputs.
    * @param context - Where the URL was found: `runId`, the ID of the run
