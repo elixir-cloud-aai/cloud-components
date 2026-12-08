@@ -54,6 +54,23 @@ const RUN_FILES_PER_TASK = 20;
  */
 const FILE_SCHEMA = { type: "string", "x-ga4gh-file": { kind: "file" } };
 
+/**
+ * The profile's viewer for a file URL by its extension, for outputs without
+ * an IO schema: HTML reports in a sandboxed frame, CSV and TSV as tables
+ */
+function viewerByExtension(uri: string): string | undefined {
+  const path = uri.split(/[?#]/)[0].toLowerCase();
+  if (/\.html?$/.test(path)) return "html-viewer";
+  if (/\.(csv|tsv|tab)$/.test(path)) return "table-viewer";
+  return undefined;
+}
+
+/** A file reference with the viewer that fits `uri`, if any. */
+function fileSchemaFor(uri: string): Record<string, unknown> {
+  const viewer = viewerByExtension(uri);
+  return viewer ? { ...FILE_SCHEMA, "x-ga4gh-ui-widget": viewer } : FILE_SCHEMA;
+}
+
 /** HTTP(S) URLs in a line of a log */
 const URL_PATTERN = /\bhttps?:\/\/[^\s"'<>`]+/gi;
 
@@ -104,8 +121,9 @@ const errorMessage = (err: unknown) =>
  * @property {unknown} ioSchema - The workflow's GA4GH IO Schema (optional).
  *   With it, the Outputs tab shows the normalised outputs of a run that has
  *   ended, each by its title, description and viewer hint; without it, the
- *   outputs that are file URLs (or lists of them) as files, other outputs
- *   as JSON, or the raw `RunLog.outputs` if none is a file URL.
+ *   outputs of an ended run that are file URLs `outputProvider` accepts
+ *   (or lists of them) as files, other outputs as text or JSON, or the raw
+ *   `RunLog.outputs` if none is such a file URL.
  * @property {OutputOptions | Function} outputOptions - What the deployment
  *   knows about where the run keeps its files (`outputDir`, `localDir`,
  *   `files`), or a function of the run log that returns it (also as a
@@ -1745,35 +1763,70 @@ export class ECCClientGa4ghWesRun extends LitElement {
 
   /**
    * A schema for an output without an IO schema, derived from its value: a
-   * file reference for an absolute URI whose scheme is allowed, an array
-   * of them for a non-empty list of such URIs, or `undefined` for anything
-   * else (shown as JSON).
+   * file reference for a URL that `isFile` takes, with the viewer that fits
+   * its extension; an array of them for a non-empty list of such URLs
+   * (with a viewer only if all fit the same); or `undefined` for anything
+   * else (shown as text or JSON).
    */
-  private fileSchemaOf(name: string, value: unknown): unknown {
-    const schemes = this.schemes();
-    const isFile = (item: unknown) =>
-      typeof item === "string" && checkOutputUri(item, schemes) === null;
-    if (isFile(value)) return { ...FILE_SCHEMA, title: name };
+  private static fileSchemaOf(
+    name: string,
+    value: unknown,
+    isFile: (item: unknown) => item is string
+  ): unknown {
+    if (isFile(value)) return { ...fileSchemaFor(value), title: name };
     if (Array.isArray(value) && value.length > 0 && value.every(isFile)) {
-      return { type: "array", title: name, items: FILE_SCHEMA };
+      const viewers = new Set(value.map(viewerByExtension));
+      return {
+        type: "array",
+        title: name,
+        items: viewers.size === 1 ? fileSchemaFor(value[0]) : FILE_SCHEMA,
+      };
     }
     return undefined;
   }
 
   /**
-   * The Outputs tab without an IO schema: if any top-level output is a
-   * file URL (or a list of them), each output is listed as
-   * `ecc-client-ga4gh-wes-run-output` shows it, files with View, Copy and
-   * Download through `outputProvider`, other values as JSON; a toggle
-   * shows the raw outputs. Otherwise the raw outputs, as reported.
+   * Whether a value of a run is a file to offer: an absolute URI whose
+   * scheme is allowed and that `outputProvider.accepts()` takes for this
+   * run (values come from the run, like URLs in its logs).
+   */
+  private isRunFile(item: unknown): item is string {
+    if (typeof item !== "string") return false;
+    const provider = this.outputProvider;
+    if (typeof provider?.accepts !== "function") return false;
+    if (checkOutputUri(item, this.schemes()) !== null) return false;
+    try {
+      return provider.accepts(item, { runId: this.run?.run_id ?? "" }) === true;
+    } catch {
+      // A provider that fails to decide accepts nothing
+      return false;
+    }
+  }
+
+  /**
+   * The Outputs tab without an IO schema: if the run has ended and any
+   * top-level output is a file URL that `outputProvider` accepts (or a
+   * list of them), each output is listed as
+   * `ecc-client-ga4gh-wes-run-output` shows it, files with Copy, Download
+   * and a viewer that fits their extension, other values as text or JSON;
+   * a toggle shows the raw outputs. Otherwise the raw outputs, as reported.
    */
   private renderUnschemedOutputs() {
     const outputs = this.run?.outputs;
+    const isFile = (item: unknown): item is string => this.isRunFile(item);
+    // Files are offered once the run has ended, not while being written
     const entries =
-      outputs && typeof outputs === "object" && !Array.isArray(outputs)
+      this.runEnded() &&
+      outputs &&
+      typeof outputs === "object" &&
+      !Array.isArray(outputs)
         ? Object.entries(outputs).map(
             ([name, value]) =>
-              [name, value, this.fileSchemaOf(name, value)] as const
+              [
+                name,
+                value,
+                ECCClientGa4ghWesRun.fileSchemaOf(name, value, isFile),
+              ] as const
           )
         : [];
     if (!entries.some(([, , schema]) => schema !== undefined)) {

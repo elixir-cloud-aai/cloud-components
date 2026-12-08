@@ -1853,31 +1853,65 @@ const rawOutputs = (el: ECCClientGa4ghWesRun) =>
   )?.value;
 
 describe("ecc-client-ga4gh-wes-run outputs without a schema", () => {
-  const REPORT = "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files/r.html";
-  const BAM = "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files/a.bam";
+  const FILES = "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files";
+  const REPORT = `${FILES}/r.html`;
+  const BAM = `${FILES}/a.bam`;
+  const TABLE = `${FILES}/t.tsv`;
+
+  /** Renders a run with `outputs` and an output provider. */
+  const renderOutputs = (
+    outputs: unknown,
+    {
+      state = "COMPLETE",
+      outputProvider = runFileProvider(),
+      allowedSchemes,
+    }: {
+      state?: string;
+      outputProvider?: WesOutputProvider;
+      allowedSchemes?: string[];
+    } = {}
+  ) =>
+    renderRun(
+      new FakeProvider(runLog(state, outputs)),
+      outputProvider,
+      allowedSchemes
+    );
+
+  afterEach(() => {
+    sinon.restore();
+  });
 
   it("lists outputs that are file URLs, and others as values", async () => {
-    const el = await render(
-      runLog("COMPLETE", { report: REPORT, reads: [BAM, REPORT], counts: 3 })
-    );
-    await waitUntil(() => shownWithSchema(el).length === 3, "not listed");
+    const el = await renderOutputs({
+      report: REPORT,
+      reads: [BAM, BAM],
+      tables: [TABLE, TABLE],
+      counts: 3,
+    });
+    await waitUntil(() => shownWithSchema(el).length === 4, "not listed");
+    const file = { type: "string", "x-ga4gh-file": { kind: "file" } };
     expect(shownWithSchema(el)).to.deep.equal([
       {
         name: "report",
         value: REPORT,
         schema: {
-          type: "string",
+          ...file,
           title: "report",
-          "x-ga4gh-file": { kind: "file" },
+          "x-ga4gh-ui-widget": "html-viewer",
         },
       },
       {
         name: "reads",
-        value: [BAM, REPORT],
+        value: [BAM, BAM],
+        schema: { type: "array", title: "reads", items: file },
+      },
+      {
+        name: "tables",
+        value: [TABLE, TABLE],
         schema: {
           type: "array",
-          title: "reads",
-          items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+          title: "tables",
+          items: { ...file, "x-ga4gh-ui-widget": "table-viewer" },
         },
       },
       { name: "counts", value: 3, schema: { title: "counts" } },
@@ -1885,8 +1919,38 @@ describe("ecc-client-ga4gh-wes-run outputs without a schema", () => {
     expect(rawOutputs(el)).to.equal(undefined);
   });
 
+  it("gives a list of files of different kinds no viewer", async () => {
+    const el = await renderOutputs({ mixed: [REPORT, TABLE] });
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+    expect(shownWithSchema(el)[0].schema).to.deep.equal({
+      type: "array",
+      title: "mixed",
+      items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+    });
+  });
+
+  it("shows a report through the output provider", async () => {
+    const outputProvider = runFileProvider(
+      () => new Response("<p>hi</p>", { status: 200 })
+    );
+    const el = await renderOutputs({ report: REPORT }, { outputProvider });
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+    const output = el.shadowRoot?.querySelector<ECCClientGa4ghWesRunOutput>(
+      "ecc-client-ga4gh-wes-run-output"
+    );
+    expect(output?.provider).to.equal(outputProvider);
+    expect(output?.allowedSchemes).to.deep.equal(["drs", "https"]);
+    await waitUntil(
+      () => outputProvider.fetchOutput.callCount > 0,
+      "not fetched"
+    );
+    expect(
+      (outputProvider.fetchOutput.firstCall.args as unknown[])[0]
+    ).to.equal(REPORT);
+  });
+
   it("shows the raw outputs as JSON on request, and the list again", async () => {
-    const el = await render(runLog("COMPLETE", { report: REPORT }));
+    const el = await renderOutputs({ report: REPORT });
     await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
     const toggle = () =>
       el.shadowRoot?.querySelector<HTMLElement>("[data-show-json]");
@@ -1900,51 +1964,82 @@ describe("ecc-client-ga4gh-wes-run outputs without a schema", () => {
     expect(shownWithSchema(el).length).to.equal(1);
   });
 
+  it("takes only URLs that the output provider accepts as files", async () => {
+    const el = await renderOutputs({
+      elsewhere: "https://other.example.org/r.html",
+    });
+    expect(rawOutputs(el)).to.contain("other.example.org");
+    expect(shownWithSchema(el)).to.deep.equal([]);
+  });
+
+  it("lists nothing without an output provider that decides", async () => {
+    const { fetchOutput, getDownloadUrl } = runFileProvider();
+    const el = await renderOutputs(
+      { report: REPORT },
+      { outputProvider: { fetchOutput, getDownloadUrl } }
+    );
+    expect(rawOutputs(el)).to.contain(REPORT);
+    const none = await renderRun(
+      new FakeProvider(runLog("COMPLETE", { report: REPORT }))
+    );
+    expect(rawOutputs(none)).to.contain(REPORT);
+  });
+
+  it("lists nothing if accepts() throws", async () => {
+    const el = await renderOutputs(
+      { report: REPORT },
+      {
+        outputProvider: {
+          ...runFileProvider(),
+          accepts: () => {
+            throw new Error("broken");
+          },
+        },
+      }
+    );
+    expect(rawOutputs(el)).to.contain(REPORT);
+  });
+
   it("takes only URIs whose scheme is allowed as files", async () => {
-    const el = await render(
-      runLog("COMPLETE", { report: "s3://bucket/r.html", other: [REPORT, 1] })
+    const accepting = { ...runFileProvider(), accepts: () => true };
+    const el = await renderOutputs(
+      { report: "s3://bucket/r.html", other: [REPORT, 1] },
+      { outputProvider: accepting }
     );
     expect(rawOutputs(el)).to.contain("s3://bucket/r.html");
     expect(shownWithSchema(el)).to.deep.equal([]);
   });
 
   it("follows the app's allowed schemes", async () => {
-    const el = await render(runLog("COMPLETE", { report: "s3://bucket/r" }), {
-      allowedSchemes: ["s3"],
-    });
+    const accepting = { ...runFileProvider(), accepts: () => true };
+    const el = await renderOutputs(
+      { report: "s3://bucket/r" },
+      { outputProvider: accepting, allowedSchemes: ["s3"] }
+    );
     await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
     expect(shownWithSchema(el)[0].schema).to.have.property("x-ga4gh-file");
   });
 
+  it("lists outputs only once the run has ended", async () => {
+    const el = await renderOutputs({ report: REPORT }, { state: "RUNNING" });
+    expect(rawOutputs(el)).to.contain(REPORT);
+    expect(shownWithSchema(el)).to.deep.equal([]);
+  });
+
   it("keeps showing outputs without files as JSON", async () => {
-    const el = await render(runLog("COMPLETE", { counts: 3, empty: [] }));
+    const el = await renderOutputs({ counts: 3, empty: [] });
     expect(rawOutputs(el)).to.contain("counts");
     expect(el.shadowRoot?.querySelector("[data-show-json]")).to.equal(null);
   });
 
   it("shows outputs that aren't an object as JSON", async () => {
-    const el = await render(runLog("COMPLETE", [REPORT]));
+    const el = await renderOutputs([REPORT]);
     expect(rawOutputs(el)).to.contain(REPORT);
     expect(shownWithSchema(el)).to.deep.equal([]);
   });
 
-  it("passes the output provider to the outputs listed", async () => {
-    const outputProvider = runFileProvider();
-    const el = await renderRun(
-      new FakeProvider(runLog("COMPLETE", { report: REPORT })),
-      outputProvider
-    );
-    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
-    const output = el.shadowRoot?.querySelector<ECCClientGa4ghWesRunOutput>(
-      "ecc-client-ga4gh-wes-run-output"
-    );
-    expect(output?.provider).to.equal(outputProvider);
-    expect(output?.allowedSchemes).to.deep.equal(["drs", "https"]);
-  });
-
   it("lists the outputs of another run again after JSON was shown", async () => {
-    const provider = new FakeProvider(runLog("COMPLETE", { report: REPORT }));
-    const el = await renderRun(provider);
+    const el = await renderOutputs({ report: REPORT });
     await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
     el.shadowRoot?.querySelector<HTMLElement>("[data-show-json]")?.click();
     await el.updateComplete;
