@@ -89,7 +89,17 @@ The Task Logs tab shows the run's tasks:
 
 Log URLs are fetched with the provider's `getLog()` (with `RestWesProvider`: the service's authorization for its own origin, no credentials elsewhere). Providers without `getLog()` fetch them without credentials, also on the page's own origin: implement `getLog()` if your logs need cookies or a token. Log values that aren't URLs are shown as given, with a hint.
 
-A log of a run that hasn't ended may not be written yet: a 404 for it shows "Log not available yet" instead of an error, and the log is fetched again on [`refresh()`](#methods). A 404 for a run that has ended, and other errors, show "Error loading log". The component tells a 404 by the `status` of the error that `getLog()` throws (`HttpError` with `RestWesProvider`; see [Providers](/docs/wes/providers#getlog)).
+Both streams of a log (`stdout` and `stderr`), in the run log and in task logs, are treated alike. A run or task that hasn't ended may not have written a log yet, and services may give only one of them (e.g. one combined log as `stdout`). Instead of a log's text, a stream shows a note:
+
+| Situation | Text |
+| --- | --- |
+| The run (or task) hasn't ended, and the stream has no value or its URL answers 404 | "Log not available yet." (fetched again on [`refresh()`](#methods)) |
+| It has ended, and the stream has no value | "No standard output." / "No standard error." |
+| It has ended, and the URL answers 404 | "Error loading log: …" |
+| A task that has ended without a start time (it never started, e.g. a system error first), and the stream has no value | "No output: the task didn't run." |
+| The log was loaded and is empty | "The log is empty." |
+
+A task has ended when the run has, or when it has an end time. Other errors show "Error loading log" too. The component tells a 404 by the `status` of the error that `getLog()` throws (`HttpError` with `RestWesProvider`; see [Providers](/docs/wes/providers#getlog)). Each note has `data-log-note` (`pending`, `missing`, `not-run` or `empty`) and `data-log-stream` (`stdout` or `stderr`), and notes of logs not available yet also `data-log-pending`.
 
 ### Files in system logs
 

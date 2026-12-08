@@ -66,6 +66,25 @@ const LOG_LOADING = "Loading...";
 /** The start of the text of a log that couldn't be fetched */
 const LOG_ERROR = "Error loading log: ";
 
+/**
+ * Why a stream of a log shows a note instead of its text: not available
+ * yet (the run or task hasn't ended), missing (it has ended), the task
+ * didn't run, or the log is empty
+ */
+type LogNote = "pending" | "missing" | "not-run" | "empty";
+
+/** A stream of a log (`stdout` or `stderr`), with its heading and label */
+type LogStream = {
+  stream: "stdout" | "stderr";
+  heading: string;
+  label: string;
+};
+
+const LOG_STREAMS: LogStream[] = [
+  { stream: "stdout", heading: "Standard Output", label: "standard output" },
+  { stream: "stderr", heading: "Standard Error", label: "standard error" },
+];
+
 const errorMessage = (err: unknown) =>
   err instanceof Error ? err.message : String(err);
 
@@ -906,12 +925,16 @@ export class ECCClientGa4ghWesRun extends LitElement {
     }
   }
 
+  /**
+   * The text of a log stream that has a value: its text if it was
+   * fetched (or given inline), else "Loading..." while it is fetched.
+   * `ended` tells whether the run or task has ended, for a 404.
+   */
   private resolveLogContent(
-    raw: string | undefined,
+    raw: string,
     key: string,
-    label: string
+    ended: () => boolean
   ): string {
-    if (!raw) return `No ${label}.`;
     const cached = this.logContents[key];
     const stale = this.staleLogs.delete(key);
     if (cached !== undefined && !stale) return cached;
@@ -921,7 +944,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
         this.logContents = { ...this.logContents, [key]: LOG_LOADING };
       }
       // Fire-and-forget fetch
-      this.fetchLogUrlToCache(raw, key);
+      this.fetchLogUrlToCache(raw, key, ended);
       return this.logContents[key];
     }
     // Raw inline content
@@ -929,7 +952,11 @@ export class ECCClientGa4ghWesRun extends LitElement {
     return raw;
   }
 
-  private async fetchLogUrlToCache(url: string, key: string): Promise<void> {
+  private async fetchLogUrlToCache(
+    url: string,
+    key: string,
+    ended: () => boolean
+  ): Promise<void> {
     // Keys are positions (e.g. `task_logs-0-stdout`): a log of an earlier
     // run, task listing or refresh must not fill the same key of the
     // current one
@@ -965,9 +992,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
       }
     } catch (err) {
       if (!current()) return;
-      // A run that hasn't ended may not have written the log yet: shown
-      // as such, and fetched again on refresh()
-      if (statusOf(err) === 404 && !this.runEnded()) {
+      // A run or task that hasn't ended may not have written the log yet:
+      // shown as such, and fetched again on refresh()
+      if (statusOf(err) === 404 && !ended()) {
         this.pendingLogs = new Set(this.pendingLogs).add(key);
         this.logContents = { ...this.logContents, [key]: "" };
         return;
@@ -1244,29 +1271,72 @@ export class ECCClientGa4ghWesRun extends LitElement {
     }
   }
 
-  /** A log that the run hasn't written yet: a note, not an error. */
-  private static renderPendingLog() {
-    return html`<p class="text-sm text-muted-foreground" data-log-pending>
-      Log not available yet: the run hasn't ended.
+  /** A stream of a log shown as a note: not an error, not its text. */
+  private static renderLogNote(
+    { stream, label }: LogStream,
+    note: LogNote
+  ): ReturnType<typeof html> {
+    const texts: Record<LogNote, string> = {
+      pending: "Log not available yet.",
+      missing: `No ${label}.`,
+      "not-run": "No output: the task didn't run.",
+      empty: "The log is empty.",
+    };
+    return html`<p
+      class="text-sm text-muted-foreground"
+      data-log-note=${note}
+      data-log-stream=${stream}
+      ?data-log-pending=${note === "pending"}
+    >
+      ${texts[note]}
     </p>`;
   }
 
-  private renderLog(log: Log, keyPrefix: string) {
+  /**
+   * One stream of a log: its text, or a note if the run or task hasn't
+   * written it yet, has none, didn't run, or the log is empty.
+   */
+  private renderLogStream(
+    log: Log,
+    keyPrefix: string,
+    stream: LogStream,
+    isTask: boolean
+  ) {
+    const raw = log[stream.stream];
+    // A task has ended when the run has, or when it has an end time
+    const ended = () => this.runEnded() || (isTask && !!log.end_time);
+    let note: LogNote | undefined;
+    let value = "";
     // With the value: a task that takes another's position (e.g. when
     // refresh() lists the tasks again) gets its own log, not the cached one
-    const stdoutKey = `${keyPrefix}-stdout ${log.stdout ?? ""}`;
-    const stderrKey = `${keyPrefix}-stderr ${log.stderr ?? ""}`;
-    const stdoutValue = this.resolveLogContent(
-      log.stdout,
-      stdoutKey,
-      "standard output"
-    );
-    const stderrValue = this.resolveLogContent(
-      log.stderr,
-      stderrKey,
-      "standard error"
-    );
+    const key = `${keyPrefix}-${stream.stream} ${raw ?? ""}`;
+    if (!raw) {
+      if (!ended()) note = "pending";
+      // A task without a start time never ran (e.g. a system error first)
+      else if (isTask && !log.start_time) note = "not-run";
+      else note = "missing";
+    } else {
+      value = this.resolveLogContent(raw, key, ended);
+      if (this.pendingLogs.has(key)) note = "pending";
+      else if (value === "") note = "empty";
+    }
+    return html`${ECCClientGa4ghWesRun.renderLogHint(raw)}
+      <div>
+        <h4 class="font-medium mb-2">${stream.heading}</h4>
+        ${note
+          ? ECCClientGa4ghWesRun.renderLogNote(stream, note)
+          : html`<ecc-utils-design-code
+              ?data-stdout=${stream.stream === "stdout"}
+              ?data-stderr=${stream.stream === "stderr"}
+              value=${value}
+              extension="log"
+              class="part:h-[300px]"
+              disabled
+            ></ecc-utils-design-code>`}
+      </div>`;
+  }
 
+  private renderLog(log: Log, keyPrefix: string, isTask = false) {
     return html`
       <div class="space-y-4 text-sm">
         <div class="flex flex-col gap-2">
@@ -1325,33 +1395,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
         <div class="flex flex-col gap-3">
           <div class="font-bold text-base">Output Logs</div>
           <div class="flex flex-col gap-3">
-            ${ECCClientGa4ghWesRun.renderLogHint(log.stdout)}
-            <div>
-              <h4 class="font-medium mb-2">Standard Output</h4>
-              ${this.pendingLogs.has(stdoutKey)
-                ? ECCClientGa4ghWesRun.renderPendingLog()
-                : html`<ecc-utils-design-code
-                    data-stdout
-                    value=${stdoutValue}
-                    extension="log"
-                    class="part:h-[300px]"
-                    disabled
-                  ></ecc-utils-design-code>`}
-            </div>
-
-            ${ECCClientGa4ghWesRun.renderLogHint(log.stderr)}
-            <div>
-              <h4 class="font-medium mb-2">Standard Error</h4>
-              ${this.pendingLogs.has(stderrKey)
-                ? ECCClientGa4ghWesRun.renderPendingLog()
-                : html`<ecc-utils-design-code
-                    data-stderr
-                    value=${stderrValue}
-                    extension="log"
-                    class="part:h-[300px]"
-                    disabled
-                  ></ecc-utils-design-code>`}
-            </div>
+            ${LOG_STREAMS.map((stream) =>
+              this.renderLogStream(log, keyPrefix, stream, isTask)
+            )}
           </div>
         </div>
       </div>
@@ -1417,7 +1463,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
               <ecc-utils-design-collapsible-content>
                 <div class="p-4 border border-t-0 rounded-b-md">
                   ${this.renderTaskDetails(task, index, open)}
-                  ${open ? this.renderLog(task, `task_logs-${index}`) : nothing}
+                  ${open
+                    ? this.renderLog(task, `task_logs-${index}`, true)
+                    : nothing}
                 </div>
               </ecc-utils-design-collapsible-content>
             </ecc-utils-design-collapsible>

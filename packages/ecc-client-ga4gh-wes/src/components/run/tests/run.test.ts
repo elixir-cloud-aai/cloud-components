@@ -822,8 +822,11 @@ const stdout = (el: ECCClientGa4ghWesRun) =>
   el.shadowRoot?.querySelector<HTMLElement & { value: string }>("[data-stdout]")
     ?.value;
 
+/** The note that standard output isn't available yet, if shown. */
 const pending = (el: ECCClientGa4ghWesRun) =>
-  el.shadowRoot?.querySelector<HTMLElement>("[data-log-pending]");
+  el.shadowRoot?.querySelector<HTMLElement>(
+    '[data-log-pending][data-log-stream="stdout"]'
+  ) ?? null;
 
 describe("ecc-client-ga4gh-wes-run logs not available yet", () => {
   afterEach(() => {
@@ -866,7 +869,7 @@ describe("ecc-client-ga4gh-wes-run logs not available yet", () => {
       "no error"
     );
     expect(stdout(el)).to.contain("HTTP 404");
-    expect(pending(el)).to.equal(null);
+    expect(pending(el)?.textContent).to.equal(undefined);
   });
 
   it("reports other errors of a running run as errors", async () => {
@@ -877,7 +880,7 @@ describe("ecc-client-ga4gh-wes-run logs not available yet", () => {
       () => stdout(el)?.startsWith("Error loading log"),
       "no error"
     );
-    expect(pending(el)).to.equal(null);
+    expect(pending(el)?.textContent).to.equal(undefined);
   });
 });
 
@@ -892,7 +895,7 @@ describe("ecc-client-ga4gh-wes-run refresh", () => {
     await el.refresh();
     await waitUntil(() => stdout(el) === "hello", "the log wasn't fetched");
     expect(provider.logs).to.deep.equal([STDOUT, STDOUT]);
-    expect(pending(el)).to.equal(null);
+    expect(pending(el)?.textContent).to.equal(undefined);
   });
 
   it("shows the run's new state and reports the run log again", async () => {
@@ -1202,7 +1205,7 @@ describe("ecc-client-ga4gh-wes-run refresh", () => {
       () => stdout(el)?.startsWith("Error loading log"),
       "no error"
     );
-    expect(pending(el)).to.equal(null);
+    expect(pending(el)?.textContent).to.equal(undefined);
   });
 });
 
@@ -1575,5 +1578,153 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
       });
       expect(clicked).to.deep.equal([]);
     });
+  });
+});
+
+/** The note shown in place of a log stream, if any. */
+const logNote = (el: ECCClientGa4ghWesRun, stream: "stdout" | "stderr") =>
+  el.shadowRoot?.querySelector<HTMLElement>(
+    `[data-log-note][data-log-stream="${stream}"]`
+  );
+
+/** A run in `state` whose run log is `log`. */
+const withRunLog = (state: string, log: Record<string, unknown>): RunLog =>
+  ({ ...runLog(state, {}), run_log: log } as unknown as RunLog);
+
+/**
+ * A run in `state` with one task whose log is `task`, and no run log (so
+ * that the streams shown are the task's).
+ */
+const withTask = (state: string, task: Record<string, unknown>): RunLog =>
+  ({
+    ...runLog(state, {}),
+    run_log: null,
+    task_logs: [{ name: "align", ...task }],
+  } as unknown as RunLog);
+
+/** Renders a run and opens its first task. */
+async function renderOpenTask(provider: WesProvider) {
+  const el = await renderRun(provider);
+  (tasks(el)[0] as HTMLElement & { toggleOpen(): void }).toggleOpen();
+  await el.updateComplete;
+  return el;
+}
+
+describe("ecc-client-ga4gh-wes-run log streams", () => {
+  it("says that missing streams of a running run aren't available yet", async () => {
+    const el = await renderRun(new FakeProvider(withRunLog("RUNNING", {})));
+    for (const stream of ["stdout", "stderr"] as const) {
+      expect(logNote(el, stream)?.textContent?.trim()).to.equal(
+        "Log not available yet."
+      );
+      expect(logNote(el, stream)?.dataset.logNote).to.equal("pending");
+    }
+  });
+
+  it("says the same for a stream whose URL answers 404 while running", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("RUNNING", { stderr: STDOUT }), [
+        new HttpError(404, "HTTP 404"),
+      ])
+    );
+    await waitUntil(() => pending(el), "no pending notice");
+    expect(logNote(el, "stderr")?.textContent?.trim()).to.equal(
+      "Log not available yet."
+    );
+    expect(logNote(el, "stdout")?.textContent?.trim()).to.equal(
+      "Log not available yet."
+    );
+  });
+
+  it("says that a run that has ended has no stream", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: STDOUT }), ["hi"])
+    );
+    await waitUntil(() => stdout(el) === "hi", "the log wasn't shown");
+    expect(logNote(el, "stdout")?.dataset.logNote).to.equal(undefined);
+    expect(logNote(el, "stderr")?.textContent?.trim()).to.equal(
+      "No standard error."
+    );
+    expect(logNote(el, "stderr")?.dataset.logNote).to.equal("missing");
+  });
+
+  it("says that a log is empty", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("RUNNING", { stdout: STDOUT }), [""])
+    );
+    await waitUntil(
+      () => logNote(el, "stdout")?.dataset.logNote === "empty",
+      "no empty note"
+    );
+    expect(logNote(el, "stdout")?.textContent?.trim()).to.equal(
+      "The log is empty."
+    );
+  });
+
+  it("shows a stream that appears on refresh()", async () => {
+    const provider = new LogProvider(withRunLog("RUNNING", {}), ["hello"]);
+    const el = await renderRun(provider);
+    expect(logNote(el, "stdout")?.dataset.logNote).to.equal("pending");
+    provider.getRunLog = async () => withRunLog("RUNNING", { stdout: STDOUT });
+    await el.refresh();
+    await waitUntil(() => stdout(el) === "hello", "the log wasn't shown");
+    expect(logNote(el, "stdout")?.dataset.logNote).to.equal(undefined);
+  });
+
+  it("says that a task's streams aren't available yet while it runs", async () => {
+    const el = await renderOpenTask(
+      new FakeProvider(
+        withTask("RUNNING", { start_time: "2026-12-07T10:00:00Z" })
+      )
+    );
+    expect(logNote(el, "stdout")?.dataset.logNote).to.equal("pending");
+    expect(logNote(el, "stderr")?.dataset.logNote).to.equal("pending");
+  });
+
+  it("says that a task that has ended has no stream", async () => {
+    const el = await renderOpenTask(
+      new FakeProvider(
+        withTask("RUNNING", {
+          start_time: "2026-12-07T10:00:00Z",
+          end_time: "2026-12-07T10:01:00Z",
+        })
+      )
+    );
+    expect(logNote(el, "stdout")?.textContent?.trim()).to.equal(
+      "No standard output."
+    );
+    expect(logNote(el, "stderr")?.textContent?.trim()).to.equal(
+      "No standard error."
+    );
+  });
+
+  it("reports a 404 of a task that has ended as an error", async () => {
+    const el = await renderOpenTask(
+      new LogProvider(
+        withTask("RUNNING", {
+          start_time: "2026-12-07T10:00:00Z",
+          end_time: "2026-12-07T10:01:00Z",
+          stdout: STDOUT,
+        }),
+        [new HttpError(404, "HTTP 404")]
+      )
+    );
+    await waitUntil(
+      () => stdout(el)?.startsWith("Error loading log"),
+      "no error"
+    );
+    expect(pending(el)?.textContent).to.equal(undefined);
+  });
+
+  it("says that a task that never started didn't run", async () => {
+    const el = await renderOpenTask(
+      new FakeProvider(withTask("SYSTEM_ERROR", {}))
+    );
+    for (const stream of ["stdout", "stderr"] as const) {
+      expect(logNote(el, stream)?.textContent?.trim()).to.equal(
+        "No output: the task didn't run."
+      );
+      expect(logNote(el, stream)?.dataset.logNote).to.equal("not-run");
+    }
   });
 });
