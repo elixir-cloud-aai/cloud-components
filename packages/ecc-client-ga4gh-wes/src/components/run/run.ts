@@ -1848,8 +1848,16 @@ export class ECCClientGa4ghWesRun extends LitElement {
           : "Show as JSON"}</ecc-utils-design-button
       >
     </div>`;
+    const runState = this.run?.state;
     return html`<div class="flex flex-col gap-3" data-outputs>
       ${toggle}
+      ${runState !== "COMPLETE"
+        ? ECCClientGa4ghWesRun.renderNotice(
+            "partial",
+            `The run didn't complete (${runState}): these outputs may be incomplete.`,
+            true
+          )
+        : nothing}
       ${this.outputsAsJson
         ? this.renderRawOutputs()
         : html`<div>
