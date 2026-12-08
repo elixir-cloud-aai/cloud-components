@@ -1309,6 +1309,27 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
     expect(runFiles(el)).to.have.length(20);
   });
 
+  it("points to the files from the system logs", async () => {
+    const el = await renderFiles(
+      new FakeProvider(withSystemLogs([`provenance: ${RUN_FILE}`])),
+      runFileProvider()
+    );
+    const hint = el.shadowRoot?.querySelector("[data-system-logs-hint]");
+    expect(hint?.textContent).to.contain("from the list below");
+    expect(hint?.textContent).to.contain("login");
+  });
+
+  it("gives no such hint without files to offer", async () => {
+    const { fetchOutput, getDownloadUrl } = runFileProvider();
+    const el = await renderFiles(new FakeProvider(withSystemLogs([RUN_FILE])), {
+      fetchOutput,
+      getDownloadUrl,
+    });
+    expect(el.shadowRoot?.querySelector("[data-system-logs-hint]")).to.equal(
+      null
+    );
+  });
+
   it("offers nothing if the output provider has no accepts()", async () => {
     const { fetchOutput, getDownloadUrl } = runFileProvider();
     const el = await renderFiles(new FakeProvider(withSystemLogs([RUN_FILE])), {
@@ -1497,6 +1518,23 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
       await waitUntil(() => clicked.length === 1, "no download");
       expect(provider.getDownloadUrl.firstCall.args[0]).to.equal(RUN_FILE);
       expect(clicked[0]).to.equal("https://storage.example.org/signed");
+    });
+
+    it("downloads by a download link with an expiry", async () => {
+      const provider = {
+        ...runFileProvider(),
+        getDownloadUrl: async () => ({
+          url: "https://storage.example.org/signed?x=1",
+          expiresAt: "2026-12-08T13:15:00Z",
+        }),
+      };
+      const el = await renderFiles(
+        new FakeProvider(withSystemLogs([RUN_FILE])),
+        provider
+      );
+      button(el, "download")?.click();
+      await waitUntil(() => clicked.length === 1, "no download");
+      expect(clicked[0]).to.equal("https://storage.example.org/signed?x=1");
     });
 
     it("refuses download URLs that aren't http or https", async () => {

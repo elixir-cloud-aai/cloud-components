@@ -510,6 +510,177 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
     });
   });
 
+  describe("copy", () => {
+    let copied: string[];
+
+    beforeEach(() => {
+      copied = [];
+      // Clipboard items of text, as browsers that take promises write them
+      sinon
+        .stub(navigator.clipboard, "write")
+        .callsFake(async (items: ClipboardItems) => {
+          const blob = await items[0].getType("text/plain");
+          copied.push(await blob.text());
+        });
+      sinon
+        .stub(navigator.clipboard, "writeText")
+        .callsFake(async (text: string) => {
+          copied.push(text);
+        });
+    });
+
+    const q = (el: ECCClientGa4ghWesRunOutput, selector: string) =>
+      root(el).querySelector(selector) as HTMLElement | null;
+
+    const openMenu = async (el: ECCClientGa4ghWesRunOutput) => {
+      q(el, "[data-copy]")?.click();
+      await el.updateComplete;
+    };
+
+    it("copies the URI at once without a provider", async () => {
+      const el = await render(fileRef(), BAM);
+      const button = q(el, "[data-copy]");
+      expect(button?.getAttribute("aria-label")).to.equal(
+        "Copy the URI of filtered.bam"
+      );
+      expect(button?.hasAttribute("aria-expanded")).to.equal(false);
+      button?.click();
+      await waitUntil(() => copied.length === 1);
+
+      expect(copied).to.deep.equal([BAM]);
+      expect(q(el, "[data-copy-link]")).to.equal(null);
+    });
+
+    it("copies the URI at once if the file can't be downloaded", async () => {
+      const provider = stubProvider();
+      const el = await render(fileRef(), BAM, provider, { schemes: ["drs"] });
+      await settled(el);
+      q(el, "[data-copy]")?.click();
+      await waitUntil(() => copied.length === 1);
+
+      expect(copied).to.deep.equal([BAM]);
+      expect(q(el, "[data-copy-link]")).to.equal(null);
+      expect(provider.getDownloadUrl.callCount).to.equal(0);
+    });
+
+    it("offers the URI and a download link with a provider", async () => {
+      const el = await render(fileRef(), BAM, stubProvider());
+      expect(q(el, "[data-copy]")?.getAttribute("aria-expanded")).to.equal(
+        "false"
+      );
+      expect(q(el, "[data-copy-menu]")).to.equal(null);
+      await openMenu(el);
+
+      expect(q(el, "[data-copy]")?.getAttribute("aria-expanded")).to.equal(
+        "true"
+      );
+      expect(q(el, "[data-copy-uri]")?.textContent).to.contain("Copy URI");
+      expect(q(el, "[data-copy-link]")?.textContent).to.contain(
+        "Copy download link"
+      );
+      expect(q(el, "[data-copy-menu]")?.textContent).to.contain(
+        "Opens in a browser without a login"
+      );
+
+      q(el, "[data-copy-uri]")?.click();
+      await waitUntil(() => copied.length === 1);
+      expect(copied).to.deep.equal([BAM]);
+    });
+
+    it("copies the download link and says how long it is valid", async () => {
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(async () => ({
+        url: "https://storage.example.org/signed",
+        expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+      }));
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => q(el, "[data-copy-link-status]"));
+
+      expect(provider.getDownloadUrl.firstCall.args[0]).to.equal(BAM);
+      expect(copied).to.deep.equal(["https://storage.example.org/signed"]);
+      expect(q(el, "[data-copy-link-status]")?.textContent).to.contain(
+        "Copied, valid for 15 minutes"
+      );
+    });
+
+    it("says so if the provider doesn't tell how long", async () => {
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => q(el, "[data-copy-link-status]"));
+
+      expect(copied).to.deep.equal([
+        `https://proxy.example.org/dl?u=${encodeURIComponent(BAM)}`,
+      ]);
+      expect(q(el, "[data-copy-link-status]")?.textContent).to.contain(
+        "doesn't say how long"
+      );
+    });
+
+    it("copies by text where clipboard items fail", async () => {
+      (navigator.clipboard.write as sinon.SinonStub).rejects(
+        new DOMException("not allowed", "NotAllowedError")
+      );
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => q(el, "[data-copy-link-status]"));
+
+      expect(copied).to.deep.equal([
+        `https://proxy.example.org/dl?u=${encodeURIComponent(BAM)}`,
+      ]);
+    });
+
+    it("copies nothing that isn't an http or https URL", async () => {
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(async () => "javascript:alert(1)");
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => q(el, "[data-copy-link-error]"));
+
+      expect(copied).to.deep.equal([]);
+      expect(q(el, "[data-copy-link-error]")?.textContent).to.contain(
+        "no http or https URL"
+      );
+    });
+
+    it("closes the menu on Escape", async () => {
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      q(el, "[data-copy-menu]")?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+      await el.updateComplete;
+
+      expect(q(el, "[data-copy-menu]")).to.equal(null);
+      expect(q(el, "[data-copy]")?.getAttribute("aria-expanded")).to.equal(
+        "false"
+      );
+    });
+
+    it("downloads by a download link with an expiry", async () => {
+      const clicked: string[] = [];
+      sinon
+        .stub(HTMLAnchorElement.prototype, "click")
+        .callsFake(function record(this: HTMLAnchorElement) {
+          clicked.push(this.href);
+        });
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(async () => ({
+        url: "https://storage.example.org/signed",
+        expiresAt: "2026-12-08T13:15:00Z",
+      }));
+      const el = await render(fileRef(), BAM, provider);
+      (downloadButtons(el)[0] as HTMLElement).click();
+      await waitUntil(() => clicked.length === 1);
+
+      expect(clicked).to.deep.equal(["https://storage.example.org/signed"]);
+    });
+  });
+
   describe("limits", () => {
     it("offers a table for download if its header exceeds the byte limit", async () => {
       const provider = stubProvider({ [COUNTS]: "a very long header\n1\n" });

@@ -62,6 +62,59 @@ export function isHttpUrl(url: unknown): url is string {
   }
 }
 
+/** A download URL that a provider returned, checked. */
+export interface CheckedDownloadLink {
+  /** An `http:` or `https:` URL */
+  url: string;
+  /** When the URL stops working, if the provider says so */
+  expiresAt?: Date;
+}
+
+/**
+ * The URL and expiry of what `WesOutputProvider.getDownloadUrl()`
+ * returned: a URL as a string, or a `DownloadLink`. An expiry that isn't a
+ * valid date is ignored.
+ *
+ * @throws Error If there is no `http:` or `https:` URL.
+ */
+export function downloadLinkOf(result: unknown): CheckedDownloadLink {
+  const link = isObject(result) ? result : { url: result };
+  if (!isHttpUrl(link.url)) {
+    throw new Error("the provider returned no http or https URL");
+  }
+  const { expiresAt } = link;
+  const date =
+    expiresAt instanceof Date || typeof expiresAt === "string"
+      ? new Date(expiresAt)
+      : undefined;
+  return date && !Number.isNaN(date.getTime())
+    ? { url: link.url, expiresAt: date }
+    : { url: link.url };
+}
+
+/**
+ * How long a download link is valid, for the user (e.g. "valid for 15
+ * minutes"), from its expiry, if known.
+ */
+export function validityText(
+  expiresAt: Date | undefined,
+  now: Date = new Date()
+): string {
+  if (!expiresAt) {
+    return "valid for a limited time (the provider doesn't say how long)";
+  }
+  const minutes = Math.round((expiresAt.getTime() - now.getTime()) / 60000);
+  const plural = (count: number, unit: string) =>
+    `${count} ${unit}${count === 1 ? "" : "s"}`;
+  if (expiresAt.getTime() <= now.getTime()) return "expired already";
+  if (minutes < 1) return "valid for less than a minute";
+  if (minutes < 60) return `valid for ${plural(minutes, "minute")}`;
+  if (minutes < 48 * 60) {
+    return `valid for ${plural(Math.round(minutes / 60), "hour")}`;
+  }
+  return `valid until ${expiresAt.toLocaleString()}`;
+}
+
 /**
  * The viewer of a file reference, if it is one of the profile's viewers and
  * fits the schema (a file, not a directory); `null` means download only.

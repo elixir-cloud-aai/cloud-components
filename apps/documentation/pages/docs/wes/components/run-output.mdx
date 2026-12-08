@@ -16,7 +16,7 @@ The `ecc-client-ga4gh-wes-run-output` component shows one output of a workflow r
 
 Without an IO schema, [`ecc-client-ga4gh-wes-run`](./run#outputs-without-an-io-schema) derives a schema for each output that is a file URL (`{ "type": "string", "x-ga4gh-file": { "kind": "file" } }`, or an array of them), with `x-ga4gh-ui-widget` set by the file extension: `html-viewer` for `.html` and `.htm`, `table-viewer` for `.csv`, `.tsv` and `.tab` (for a list, only if all its files fit the same viewer).
 
-Each output is a row with its title, file name and description, and buttons to copy the URI and download the file:
+Each output is a row with its title, file name and description, and buttons to copy and download the file (see [Copy](#copy)):
 
 | Output | Shown as |
 |--------|----------|
@@ -38,6 +38,17 @@ Outputs and schemas are treated as untrusted:
   - `base` elements, `meta` elements with `http-equiv` or `name`, and `target` and `referrerpolicy` attributes, which would override the frame's settings.
 - Parsing cleaned HTML again can change it, so it is cleaned again until it no longer changes. If it still changes after five more passes, the preview shows a notice instead; download the file to see it.
 - Files are only downloaded, never linked, and only for URIs whose scheme is in `allowedSchemes`. Schemes such as `javascript`, `data` and `file` are always refused.
+
+## Copy
+
+Without a provider, or for a URI whose scheme isn't allowed, Copy copies the output's URI at once. Otherwise it opens two actions (`data-copy-menu`; Escape closes it):
+
+- **Copy URI** (`data-copy-uri`) copies the output's URI as it is, for clients and tools that sign in themselves; in a browser it may need the user's login.
+- **Copy download link** (`data-copy-link`) copies the URL that the provider's `getDownloadUrl()` returns, which opens in a browser without a login (e.g. a presigned URL). Next to it, the component says how long the link is valid (`data-copy-link-status`), for example "Copied, valid for 15 minutes", if the provider returns an expiry (`expiresAt` of a `DownloadLink`), or that the provider doesn't say how long otherwise. Anyone who has the link can download the file until it expires. Errors show below it (`data-copy-link-error`).
+
+<Callout type="warning">
+  A download link is a bearer credential for the file. Give it a short lifetime, and return its expiry, so that users know how long it works.
+</Callout>
 
 ## Usage
 
@@ -128,11 +139,19 @@ The component fetches and downloads files only through a `WesOutputProvider`. Th
 ```typescript
 interface WesOutputProvider {
   fetchOutput(uri: string, init?: { signal?: AbortSignal }): Promise<Response>;
-  getDownloadUrl(uri: string): Promise<string>;
+  getDownloadUrl(uri: string): Promise<string | DownloadLink>;
   // Optional: URIs outside the outputs that the provider handles
   accepts?(uri: string, context: { runId: string }): boolean;
 }
+
+interface DownloadLink {
+  url: string;
+  // When the URL stops working: a Date or a timestamp (e.g. RFC 3339)
+  expiresAt?: Date | string;
+}
 ```
+
+`getDownloadUrl()` may return the URL as a string, or as a `DownloadLink` (exported from `@elixir-cloud/wes/providers`) with its expiry, which [Copy download link](#copy) shows. Providers that return strings work unchanged.
 
 `accepts()` is optional and not used by this component: [`ecc-client-ga4gh-wes-run`](./run#files-in-system-logs) offers files named in the system logs of tasks only if the provider accepts them.
 

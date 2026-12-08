@@ -5,11 +5,13 @@ import {
   HTML_OUTPUT_MAX_PASSES,
   checkOutputUri,
   delimiterFor,
+  downloadLinkOf,
   htmlSrcdoc,
   isHttpUrl,
   outputEntries,
   parseDelimited,
   readLimitedText,
+  validityText,
   viewerOf,
 } from "../utils.js";
 
@@ -441,5 +443,86 @@ describe("htmlSrcdoc", () => {
     );
     expect(parsed.querySelectorAll("link, form, math").length).to.equal(0);
     expect(parsed.body.textContent).to.equal(notice);
+  });
+});
+
+describe("downloadLinkOf", () => {
+  it("takes a URL as a string, without expiry", () => {
+    expect(downloadLinkOf("https://a.example/f")).to.deep.equal({
+      url: "https://a.example/f",
+    });
+  });
+
+  it("takes a URL with an expiry as a Date or a timestamp", () => {
+    const at = new Date("2026-12-08T13:15:00Z");
+    expect(
+      downloadLinkOf({ url: "https://a.example/f", expiresAt: at })
+    ).to.deep.equal({ url: "https://a.example/f", expiresAt: at });
+    expect(
+      downloadLinkOf({
+        url: "https://a.example/f",
+        expiresAt: "2026-12-08T13:15:00Z",
+      })
+    ).to.deep.equal({ url: "https://a.example/f", expiresAt: at });
+  });
+
+  it("ignores an expiry that isn't a date", () => {
+    expect(
+      downloadLinkOf({ url: "https://a.example/f", expiresAt: "soon" })
+    ).to.deep.equal({ url: "https://a.example/f" });
+    expect(
+      downloadLinkOf({ url: "https://a.example/f", expiresAt: 5 })
+    ).to.deep.equal({ url: "https://a.example/f" });
+  });
+
+  it("refuses what isn't an http or https URL", () => {
+    for (const result of [
+      "javascript:alert(1)",
+      { url: "javascript:alert(1)" },
+      { href: "https://a.example/f" },
+      null,
+      undefined,
+    ]) {
+      expect(() => downloadLinkOf(result)).to.throw(
+        "the provider returned no http or https URL"
+      );
+    }
+  });
+});
+
+describe("validityText", () => {
+  const now = new Date("2026-12-08T13:00:00Z");
+  const after = (ms: number) => new Date(now.getTime() + ms);
+  const MINUTE = 60 * 1000;
+
+  it("says how long a link is valid", () => {
+    expect(validityText(after(15 * MINUTE), now)).to.equal(
+      "valid for 15 minutes"
+    );
+    expect(validityText(after(MINUTE), now)).to.equal("valid for 1 minute");
+    expect(validityText(after(20 * 1000), now)).to.equal(
+      "valid for less than a minute"
+    );
+    expect(validityText(after(3 * 60 * MINUTE), now)).to.equal(
+      "valid for 3 hours"
+    );
+    expect(validityText(after(60 * MINUTE), now)).to.equal("valid for 1 hour");
+  });
+
+  it("gives a date for links valid for days", () => {
+    const at = after(3 * 24 * 60 * MINUTE);
+    expect(validityText(at, now)).to.equal(
+      `valid until ${at.toLocaleString()}`
+    );
+  });
+
+  it("says when a link has expired", () => {
+    expect(validityText(now, now)).to.equal("expired already");
+  });
+
+  it("says so if the provider doesn't tell", () => {
+    expect(validityText(undefined, now)).to.equal(
+      "valid for a limited time (the provider doesn't say how long)"
+    );
   });
 });
