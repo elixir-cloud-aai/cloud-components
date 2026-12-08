@@ -4,6 +4,7 @@ import { ComponentStyles as TailwindStyles } from "./tw-styles.js";
 import { GlobalStyles } from "../../global.js";
 import type { WesOutputProvider } from "../../providers/wes-output-provider.js";
 import {
+  CheckedDownloadLink,
   DEFAULT_ALLOWED_SCHEMES,
   OutputEntry,
   OutputSchema,
@@ -11,13 +12,14 @@ import {
   Viewer,
   checkOutputUri,
   delimiterFor,
+  downloadLinkOf,
   fileName,
   fileOf,
   htmlSrcdoc,
-  isHttpUrl,
   outputEntries,
   parseDelimited,
   readLimitedText,
+  validityText,
   viewerOf,
 } from "./utils.js";
 import { descriptionTemplate } from "../../io-schema/descriptions.js";
@@ -117,6 +119,12 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   @state() private open = new Map<string, boolean>();
   /** The entry whose URI was just copied */
   @state() private copied?: number;
+  /** The entry whose copy actions are shown */
+  @state() private copyMenu?: number;
+  /** The entry whose download link was copied, and when it expires */
+  @state() private linkCopied?: { index: number; expiresAt?: Date };
+  /** Why a download link couldn't be copied, per entry */
+  @state() private copyErrors = new Map<number, string>();
 
   /**
    * Milliseconds that a viewer waits for its file, and a download for its
@@ -139,6 +147,12 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   /** Cells that tables of the current output may still show */
   private cellBudget = 0;
 
+  /** Number of the latest request for a download link to copy */
+  private copyLinkRequest = 0;
+
+  /** Shows a copied link as expired when it expires */
+  private expiryTimer?: ReturnType<typeof setTimeout>;
+
   /** Number of the latest download request per entry */
   private downloadRequests = new Map<number, number>();
 
@@ -150,6 +164,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   disconnectedCallback(): void {
     super.disconnectedCallback();
     this.loads?.abort();
+    clearTimeout(this.expiryTimer);
   }
 
   connectedCallback(): void {
@@ -246,6 +261,9 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     this.entries = entries;
     this.hiddenEntries = total - entries.length;
     this.downloadErrors = new Map();
+    this.copyErrors = new Map();
+    this.copyMenu = undefined;
+    this.linkCopied = undefined;
     this.open = new Map();
     this.cellBudget = ECCClientGa4ghWesRunOutput.maxCells;
     const views = new Map<number, View>();
@@ -407,11 +425,8 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       );
       // The output changed meanwhile, or a newer click took over
       if (!current()) return;
-      if (!isHttpUrl(url)) {
-        throw new Error("the provider returned no http or https URL");
-      }
       const anchor = document.createElement("a");
-      anchor.href = url;
+      anchor.href = downloadLinkOf(url).url;
       anchor.download = "";
       anchor.rel = "noopener noreferrer";
       this.renderRoot.appendChild(anchor);
@@ -446,14 +461,86 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   }
 
   private async copy(index: number, uri: string): Promise<void> {
+    // A pending download link no longer goes to the clipboard
+    this.copyLinkRequest += 1;
     try {
       await navigator.clipboard.writeText(uri);
       this.copied = index;
+      this.linkCopied = undefined;
       setTimeout(() => {
-        if (this.copied === index) this.copied = undefined;
+        // The copy actions keep showing it while they are open
+        if (this.copied === index && this.copyMenu !== index) {
+          this.copied = undefined;
+        }
       }, 1500);
     } catch {
       // Clipboard access denied: the URI stays in the button's tooltip
+    }
+  }
+
+  private toggleCopyMenu(index: number): void {
+    this.copyMenu = this.copyMenu === index ? undefined : index;
+  }
+
+  /** Closes the copy actions and gives the focus back to Copy. */
+  private async closeCopyMenu(index: number): Promise<void> {
+    if (this.copyMenu !== index) return;
+    this.copyMenu = undefined;
+    await this.updateComplete;
+    this.renderRoot
+      .querySelector<HTMLElement>(`[data-copy][aria-controls="copy-${index}"]`)
+      ?.focus();
+  }
+
+  /**
+   * Copies a download link of the file (the provider's download URL), and
+   * says how long it is valid.
+   */
+  private async copyLink(index: number, uri: string): Promise<void> {
+    const { loads } = this;
+    this.copyLinkRequest += 1;
+    const request = this.copyLinkRequest;
+    // Whether the output shown is still the one of the click, and no
+    // newer click took over
+    const current = () =>
+      this.loads === loads &&
+      !loads?.signal.aborted &&
+      this.copyLinkRequest === request &&
+      this.uriAt(index) === uri;
+    const errors = new Map(this.copyErrors);
+    errors.delete(index);
+    this.copyErrors = errors;
+    this.linkCopied = undefined;
+    let link: CheckedDownloadLink | undefined;
+    try {
+      const { provider } = this;
+      if (!provider) throw new Error("no output provider is set");
+      const url = ECCClientGa4ghWesRunOutput.withTimeout(
+        provider.getDownloadUrl(uri)
+      ).then((result) => {
+        link = downloadLinkOf(result);
+        if (!current()) throw new Error("the output changed");
+        if (link.expiresAt && link.expiresAt.getTime() <= Date.now()) {
+          throw new Error("the link has expired already");
+        }
+        return link.url;
+      });
+      await writeClipboard(url);
+      if (!current()) return;
+      this.linkCopied = { index, expiresAt: link?.expiresAt };
+      this.copied = undefined;
+      clearTimeout(this.expiryTimer);
+      const left = (link?.expiresAt?.getTime() ?? 0) - Date.now();
+      // Shown as expired when it expires (timers can't wait for days)
+      if (left > 0 && left < 2 ** 31 - 1) {
+        this.expiryTimer = setTimeout(() => this.requestUpdate(), left + 100);
+      }
+    } catch (err) {
+      if (!current()) return;
+      this.copyErrors = new Map(this.copyErrors).set(
+        index,
+        `Can't copy the download link: ${errorMessage(err)}`
+      );
     }
   }
 
@@ -590,16 +677,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     const canDownload = !!this.provider && view?.status !== "blocked";
     const name = entry.label ?? fileName(entry.uri);
     return html`<div class="flex shrink-0 items-center">
-      <button
-        type="button"
-        class=${ICON_BUTTON}
-        title=${this.copied === index ? "Copied" : entry.uri}
-        aria-label=${`Copy the URI of ${name}`}
-        data-copy
-        @click=${() => this.copy(index, entry.uri)}
-      >
-        ${this.copied === index ? ICONS.check : ICONS.copy}
-      </button>
+      ${this.renderCopy(entry, index, name)}
       ${canDownload
         ? html`<button
             type="button"
@@ -615,6 +693,110 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       ${toggleKey
         ? this.renderToggle(toggleKey, open, name)
         : html`<span class="size-8"></span>`}
+    </div>`;
+  }
+
+  /**
+   * Copy: of the URI at once if the file can't be downloaded; otherwise
+   * actions to copy the URI or a download link.
+   */
+  private renderCopy(entry: FileEntry, index: number, name: string) {
+    if (!this.reachable(index)) {
+      return html`<button
+        type="button"
+        class=${ICON_BUTTON}
+        title=${this.copied === index ? "Copied" : entry.uri}
+        aria-label=${`Copy the URI of ${name}`}
+        data-copy
+        @click=${() => this.copy(index, entry.uri)}
+      >
+        ${this.copied === index ? ICONS.check : ICONS.copy}
+      </button>`;
+    }
+    const open = this.copyMenu === index;
+    const error = this.copyErrors.get(index);
+    const linkCopied =
+      this.linkCopied?.index === index ? this.linkCopied : undefined;
+    // A disclosure: it stays open until Copy or Escape closes it, so that
+    // the result of a copy stays shown
+    return html`<div
+      class="relative"
+      @keydown=${(event: KeyboardEvent) => {
+        if (event.key === "Escape" && open) {
+          event.stopPropagation();
+          this.closeCopyMenu(index);
+        }
+      }}
+    >
+      <button
+        type="button"
+        class=${ICON_BUTTON}
+        title=${entry.uri}
+        aria-label=${`Copy the URI or a download link of ${name}`}
+        aria-expanded=${open ? "true" : "false"}
+        aria-controls=${`copy-${index}`}
+        data-copy
+        @click=${() => this.toggleCopyMenu(index)}
+      >
+        ${ICONS.copy}
+      </button>
+      ${open
+        ? html`<div
+            id=${`copy-${index}`}
+            class="absolute right-0 top-full z-10 mt-1 flex w-72 flex-col gap-1 rounded-md border bg-background p-2 text-sm shadow-md"
+            data-copy-menu
+          >
+            <div class="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                class=${TEXT_BUTTON}
+                data-copy-uri
+                @click=${() => this.copy(index, entry.uri)}
+              >
+                Copy URI
+              </button>
+              ${this.copied === index
+                ? html`<span class="text-xs" role="status" data-copy-uri-status
+                    >Copied</span
+                  >`
+                : nothing}
+            </div>
+            <p class="px-2 text-xs text-muted-foreground">
+              As it is, for tools that sign in themselves; in a browser it may
+              need your login.
+            </p>
+            <div class="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                class=${TEXT_BUTTON}
+                data-copy-link
+                @click=${() => this.copyLink(index, entry.uri)}
+              >
+                Copy download link
+              </button>
+              ${linkCopied
+                ? html`<span
+                    class="text-right text-xs"
+                    role="status"
+                    data-copy-link-status
+                    >Copied, ${validityText(linkCopied.expiresAt)}</span
+                  >`
+                : nothing}
+            </div>
+            <p class="px-2 text-xs text-muted-foreground">
+              Opens in a browser without a login: anyone who has the link can
+              download the file, until it expires if it does.
+            </p>
+            ${error
+              ? html`<p
+                  class="px-2 text-xs text-destructive"
+                  data-copy-link-error
+                >
+                  ${error}
+                </p>`
+              : nothing}
+          </div>`
+        : nothing}
     </div>`;
   }
 
@@ -850,6 +1032,37 @@ const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$/;
 
 const ICON_BUTTON =
   "inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-[transform,background-color,color] duration-150 hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring active:scale-[0.97] motion-reduce:transition-none [&_svg]:size-4";
+
+const TEXT_BUTTON =
+  "inline-flex h-8 cursor-pointer items-center rounded-md px-2 font-medium transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring motion-reduce:transition-none";
+
+/**
+ * Writes text to the clipboard. The text may still be coming (e.g. a
+ * download link that the provider is asked for): browsers that take
+ * promises in clipboard items (Safari needs them, as it allows writes only
+ * right after a click) get one; the others get the text when it is there.
+ */
+async function writeClipboard(text: Promise<string>): Promise<void> {
+  const { clipboard } = navigator;
+  if (
+    typeof ClipboardItem === "function" &&
+    typeof clipboard.write === "function"
+  ) {
+    try {
+      await clipboard.write([
+        new ClipboardItem({
+          "text/plain": text.then(
+            (value) => new Blob([value], { type: "text/plain" })
+          ),
+        }),
+      ]);
+      return;
+    } catch {
+      // No promises in clipboard items, or the text failed (thrown below)
+    }
+  }
+  await clipboard.writeText(await text);
+}
 
 const icon = (paths: unknown) =>
   svg`<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;

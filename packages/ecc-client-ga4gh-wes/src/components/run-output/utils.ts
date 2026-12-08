@@ -62,6 +62,80 @@ export function isHttpUrl(url: unknown): url is string {
   }
 }
 
+/** A download URL that a provider returned, checked. */
+export interface CheckedDownloadLink {
+  /** An `http:` or `https:` URL */
+  url: string;
+  /** When the URL stops working, if the provider says so */
+  expiresAt?: Date;
+}
+
+/**
+ * The URL and expiry of what `WesOutputProvider.getDownloadUrl()`
+ * returned: a URL as a string, or a `DownloadLink`, made absolute (relative
+ * to the page).
+ *
+ * @throws Error If there is no `http:` or `https:` URL, or an expiry that
+ *   isn't a valid date.
+ */
+export function downloadLinkOf(result: unknown): CheckedDownloadLink {
+  const link = isObject(result) ? result : { url: result };
+  // An empty URL would resolve to the page itself
+  if (
+    typeof link.url !== "string" ||
+    link.url.trim() === "" ||
+    !isHttpUrl(link.url)
+  ) {
+    throw new Error("the provider returned no http or https URL");
+  }
+  // Absolute, so that a copied link works outside the page
+  const url = new URL(link.url, document.baseURI).href;
+  const { expiresAt } = link;
+  if (expiresAt === undefined || expiresAt === null) return { url };
+  const date =
+    expiresAt instanceof Date || typeof expiresAt === "string"
+      ? new Date(expiresAt)
+      : undefined;
+  if (!date || Number.isNaN(date.getTime())) {
+    throw new Error("the provider returned an invalid expiry");
+  }
+  return { url, expiresAt: date };
+}
+
+/**
+ * How long a download link is valid, for the user (e.g. "valid for 15
+ * minutes, until 14:15"), from its expiry, if known. Durations are rounded
+ * down, so that a link never seems to last longer than it does.
+ */
+export function validityText(
+  expiresAt: Date | undefined,
+  now: Date = new Date()
+): string {
+  if (!expiresAt) {
+    return "expiry unknown (the provider doesn't say)";
+  }
+  const left = expiresAt.getTime() - now.getTime();
+  if (left <= 0) return "expired already";
+  const minutes = Math.floor(left / 60000);
+  const plural = (count: number, unit: string) =>
+    `${count} ${unit}${count === 1 ? "" : "s"}`;
+  const until = expiresAt.toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  if (minutes < 1) return `valid for less than a minute, until ${until}`;
+  if (minutes < 60) {
+    return `valid for ${plural(minutes, "minute")}, until ${until}`;
+  }
+  if (minutes < 48 * 60) {
+    return `valid for ${plural(
+      Math.floor(minutes / 60),
+      "hour"
+    )}, until ${until}`;
+  }
+  return `valid until ${expiresAt.toLocaleString()}`;
+}
+
 /**
  * The viewer of a file reference, if it is one of the profile's viewers and
  * fits the schema (a file, not a directory); `null` means download only.

@@ -33,9 +33,16 @@ export interface WesOutputProvider {
    * URL). Stored files can contain active content (HTML, SVG, PDF), which
    * would otherwise open unsandboxed on the origin of the storage.
    *
+   * Elements also offer the URL as a download link to copy, which they
+   * describe as opening in a browser without a login: return a URL that
+   * carries its own authorisation (e.g. a presigned URL), not one that
+   * needs the app's session, and a `DownloadLink` with `expiresAt` to say
+   * how long it works. A plain string is a URL whose lifetime the provider
+   * doesn't tell. Relative URLs are taken relative to the page.
+   *
    * @param uri - URI of the output, as in the normalised outputs object.
    */
-  getDownloadUrl(uri: string): Promise<string>;
+  getDownloadUrl(uri: string): Promise<string | DownloadLink>;
 
   /**
    * Whether the provider handles a URI that the run names without an IO
@@ -60,4 +67,18 @@ export interface WesOutputProvider {
    *   files).
    */
   accepts?(uri: string, context: { runId: string }): boolean;
+}
+
+/**
+ * A download URL as `WesOutputProvider.getDownloadUrl()` may return it: the
+ * URL, and when it stops working.
+ */
+export interface DownloadLink {
+  /** The `http:` or `https:` URL that downloads the file */
+  url: string;
+  /**
+   * When the URL stops working, if known: a `Date`, or a timestamp that
+   * `Date` parses (e.g. RFC 3339, as in `2026-12-08T13:15:00Z`)
+   */
+  expiresAt?: Date | string;
 }

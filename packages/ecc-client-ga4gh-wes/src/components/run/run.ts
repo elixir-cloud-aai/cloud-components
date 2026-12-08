@@ -23,7 +23,11 @@ import {
   checkOutputUri,
 } from "../../io-schema/files.js";
 import { HttpError, statusOf } from "../../providers/http-error.js";
-import { fileName, isHttpUrl, readLimitedText } from "../run-output/utils.js";
+import {
+  downloadLinkOf,
+  fileName,
+  readLimitedText,
+} from "../run-output/utils.js";
 import "@elixir-cloud/design/components/table/index.js";
 import "@elixir-cloud/design/components/button/index.js";
 import "@elixir-cloud/design/components/badge/index.js";
@@ -1197,6 +1201,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
     if (urls.length === 0) return nothing;
     return html`<div class="flex flex-col gap-2" data-run-files>
       <div class="font-medium">Files in the system logs</div>
+      <p class="text-xs text-muted-foreground" data-system-logs-hint>
+        URLs in the system logs may need your login and not open in a browser on
+        their own: view or download those files from this list.
+      </p>
       <ul class="flex flex-col gap-2">
         ${urls.map((url) => this.renderRunFile(`${index} ${url}`, url))}
       </ul>
@@ -1346,11 +1354,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
         provider.getDownloadUrl(url)
       );
       if (runFileGeneration !== this.runFileGeneration) return;
-      if (!isHttpUrl(link)) {
-        throw new Error("the provider returned no http or https URL");
-      }
       const anchor = document.createElement("a");
-      anchor.href = link;
+      anchor.href = downloadLinkOf(link).url;
       anchor.download = "";
       anchor.rel = "noopener noreferrer";
       this.renderRoot.appendChild(anchor);
