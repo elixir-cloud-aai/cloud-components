@@ -321,6 +321,35 @@ const HTML_OUTPUT_BASE_CSS =
   "table{border-collapse:collapse}td,th{padding:4px 8px;border-bottom:1px solid #e4e4e7}";
 
 /**
+ * Elements removed from HTML outputs: `base` and `meta` policies, which
+ * would override those of the preview, and every `link`. Some `link`s make
+ * the browser contact a host without a request that the CSP covers
+ * (`preconnect`, `dns-prefetch`, and whatever `rel` values browsers add),
+ * and the CSP blocks what the others load (stylesheets, icons, preloads),
+ * so previews need none of them.
+ */
+const HTML_OUTPUT_REMOVED = "base, link, meta[http-equiv], meta[name]";
+
+/**
+ * How often HTML outputs are parsed again at most, until parsing no longer
+ * changes them (see `htmlSrcdoc`).
+ */
+const HTML_OUTPUT_MAX_PASSES = 5;
+
+/** HTML output without what `htmlSrcdoc` removes, serialized. */
+function cleanHtml(markup: string): string {
+  const doc = new DOMParser().parseFromString(markup, "text/html");
+  doc
+    .querySelectorAll(HTML_OUTPUT_REMOVED)
+    .forEach((element) => element.remove());
+  doc.querySelectorAll("[target], [referrerpolicy]").forEach((element) => {
+    element.removeAttribute("target");
+    element.removeAttribute("referrerpolicy");
+  });
+  return doc.documentElement.outerHTML;
+}
+
+/**
  * The `srcdoc` of a sandboxed frame for an HTML output: a Content Security
  * Policy that blocks external loads, placed before the untrusted markup so
  * that it applies to all of it, and no referrer.
@@ -329,17 +358,25 @@ const HTML_OUTPUT_BASE_CSS =
  * clicked links can't load other pages, which the CSP doesn't cover, into
  * the frame. The markup's own `base`, `meta` policies, and `target` and
  * `referrerpolicy` attributes are removed first, as they would override
- * that. The markup is parsed by `DOMParser`, which runs no scripts and
- * loads nothing.
+ * that, and so are its `link` elements, as some of them contact hosts
+ * without a request. The markup is parsed by `DOMParser`, which runs no
+ * scripts and loads nothing.
+ *
+ * Parsing serialized markup again can give other elements than the first
+ * parse (a mutation), so the result is parsed and cleaned again until
+ * nothing changes; markup that still changes after a few passes isn't
+ * shown.
  */
 export function htmlSrcdoc(markup: string): string {
-  const doc = new DOMParser().parseFromString(markup, "text/html");
-  doc
-    .querySelectorAll("base, meta[http-equiv], meta[name]")
-    .forEach((element) => element.remove());
-  doc.querySelectorAll("[target], [referrerpolicy]").forEach((element) => {
-    element.removeAttribute("target");
-    element.removeAttribute("referrerpolicy");
-  });
-  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${HTML_OUTPUT_CSP}"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${HTML_OUTPUT_BASE_CSS}</style>${doc.documentElement.outerHTML}`;
+  let clean = cleanHtml(markup);
+  for (let pass = 1; ; pass += 1) {
+    const again = cleanHtml(clean);
+    if (again === clean) break;
+    if (pass >= HTML_OUTPUT_MAX_PASSES) {
+      clean = "<p>This HTML can't be shown safely. Download it instead.</p>";
+      break;
+    }
+    clean = again;
+  }
+  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${HTML_OUTPUT_CSP}"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${HTML_OUTPUT_BASE_CSS}</style>${clean}`;
 }

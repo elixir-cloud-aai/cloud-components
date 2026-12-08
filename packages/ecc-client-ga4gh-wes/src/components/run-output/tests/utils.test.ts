@@ -348,4 +348,61 @@ describe("htmlSrcdoc", () => {
     expect(parsed.querySelectorAll("[referrerpolicy]").length).to.equal(0);
     expect(parsed.querySelectorAll("a").length).to.equal(3);
   });
+
+  it("removes link elements, which can contact hosts without a request", () => {
+    const srcdoc = htmlSrcdoc(
+      '<html><head><link rel="preconnect" href="https://a.example/">' +
+        '<link rel="DNS-Prefetch" href="//b.example">' +
+        '<link rel="prefetch" href="https://c.example/x">' +
+        '<link rel="prerender" href="https://d.example/">' +
+        '<link rel="preload" as="image" href="https://e.example/i.png">' +
+        '<link rel="stylesheet" href="https://f.example/s.css">' +
+        '<link rel="icon preconnect" href="https://g.example/">' +
+        "</head><body><p>x</p>" +
+        '<link rel="preconnect" href="https://h.example/">' +
+        '<svg><link rel="preconnect" href="https://i.example/"/></svg>' +
+        "</body></html>"
+    );
+    expect(srcdoc).not.to.match(/\.example/);
+    const parsed = new DOMParser().parseFromString(srcdoc, "text/html");
+    expect(parsed.querySelectorAll("link").length).to.equal(0);
+    expect(parsed.querySelector("p")?.textContent).to.equal("x");
+  });
+
+  it("removes link elements that only parsing the result again makes", () => {
+    // Nested forms: serialized, the inner form's content parses differently
+    // (a mutation), so that the style's text becomes a link element
+    const markup =
+      "<form><math><mtext></form><form><mglyph><style></math>" +
+      '<link rel="preconnect" href="https://a.example/">';
+    const once = new DOMParser().parseFromString(markup, "text/html");
+    once.querySelectorAll("link").forEach((element) => element.remove());
+    const reparsed = new DOMParser().parseFromString(
+      once.documentElement.outerHTML,
+      "text/html"
+    );
+    // The mutation happens in this browser
+    expect(reparsed.querySelectorAll("link").length).to.equal(1);
+
+    const parsed = new DOMParser().parseFromString(
+      htmlSrcdoc(markup),
+      "text/html"
+    );
+    expect(parsed.querySelectorAll("link").length).to.equal(0);
+  });
+
+  it("doesn't show markup that keeps changing when parsed again", () => {
+    // Each nested form changes the markup once more when parsed again
+    const markup = `${"<form><math><mtext></form><form><mglyph><style></math>".repeat(
+      10
+    )}<link rel="preconnect" href="https://a.example/"><p>x</p>`;
+    const parsed = new DOMParser().parseFromString(
+      htmlSrcdoc(markup),
+      "text/html"
+    );
+    expect(parsed.querySelectorAll("link, form, math").length).to.equal(0);
+    expect(parsed.body.textContent).to.equal(
+      "This HTML can't be shown safely. Download it instead."
+    );
+  });
 });
