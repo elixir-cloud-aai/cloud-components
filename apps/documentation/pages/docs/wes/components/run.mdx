@@ -132,9 +132,13 @@ const outputProvider: WesOutputProvider = {
 
 A file shown stays shown on `refresh()`; files are hidden when another run is shown.
 
+### Outputs without an IO schema
+
+Without an IO schema, the Outputs tab lists the outputs of a run that has ended if any top-level output is a file URL: an absolute URI whose scheme is in `allowedSchemes` and that `outputProvider.accepts()` takes for the run, or a non-empty list of them (e.g. `{ "report.html": "https://wes.example.org/.../files/report.html" }`, as Snakemake or Nextflow runs often report them). Like URLs in system logs, output values come from the run, so they are offered only if the provider accepts them; without `outputProvider` or its `accepts()`, nothing is listed. Neither `allowedSchemes` nor the element checks hosts: a provider that resolves URIs server-side (a proxy, a presigning service) must accept only the deployment's own storage and DRS hosts and must not follow redirects elsewhere. Lists of more than 1000 URLs are shown as JSON. Each output is shown as [`ecc-client-ga4gh-wes-run-output`](./run-output) shows it: files with Copy and Download through `outputProvider`, HTML files (`.html`, `.htm`) in a sandboxed frame and CSV or TSV files (`.csv`, `.tsv`, `.tab`) as a table; other values as text or JSON. A "Show as JSON" button switches to the raw outputs and back. Outputs of a run that ended without completing come with a notice that they may be incomplete (`data-notice="partial"`). While the run hasn't ended, or if no output is such a file URL, the tab shows the outputs as the server reports them (JSON), as before.
+
 ### Outputs with an IO schema
 
-Without an IO schema, the Outputs tab shows `RunLog.outputs` as the server reports it. With the workflow's [IO schema](../io-schema) (`ioSchema`), it shows the [normalised outputs](../io-schema#run-outputs) of a run that has ended: each output by its title and description, with its viewer hint (a table, an HTML report in a sandboxed frame) and download, as [`ecc-client-ga4gh-wes-run-output`](./run-output) shows it. Only URIs with a scheme from `allowedSchemes` are fetched or offered for download, through `outputProvider`.
+With the workflow's [IO schema](../io-schema) (`ioSchema`), it shows the [normalised outputs](../io-schema#run-outputs) of a run that has ended: each output by its title and description, with its viewer hint (a table, an HTML report in a sandboxed frame) and download, as [`ecc-client-ga4gh-wes-run-output`](./run-output) shows it. Only URIs with a scheme from `allowedSchemes` are fetched or offered for download, through `outputProvider`.
 
 - While the run hasn't ended, the tab says that outputs are shown when it has (without the raw outputs).
 - Outputs of a run that didn't complete are shown with a warning that they may be incomplete; invalid ones are left out and named.
@@ -196,9 +200,9 @@ This preview uses a provider that returns a run of the profile's demo workflow (
 |------------------|---------------------------|-------------|--------------------------------------------------------------------------------|
 | `runId`          | `string`                  | `""`        | ID of the workflow run to display details for.                                 |
 | `provider`       | `WesProvider`             | `null`      | Data provider for fetching run data (see [Providers](/docs/wes/providers))  |
-| `ioSchema`       | `object`                  | `undefined` | The workflow's IO schema (GA4GH IO Schema Profile 0.3.0); shows the normalised outputs |
+| `ioSchema`       | `object`                  | `undefined` | The workflow's IO schema (GA4GH IO Schema Profile 0.3.0); shows the normalised outputs; without it, file URLs among the outputs are listed (see [Outputs without an IO schema](#outputs-without-an-io-schema)) |
 | `outputOptions`  | `OutputOptions \| (runLog) => OutputOptions \| Promise<OutputOptions>` | `undefined` | Where the run keeps its files: `outputDir` (URI), `localDir` (path as the engine sees it), `files` (a listing) |
-| `outputProvider` | `WesOutputProvider`       | `undefined` | Fetches output files for viewers and returns download URLs (see [Run Output](./run-output)) |
+| `outputProvider` | `WesOutputProvider`       | `undefined` | Fetches output files for viewers and returns download URLs (see [Run Output](./run-output)); its `accepts()` decides which URLs in system logs and, without an IO schema, in outputs are offered |
 | `allowedSchemes` | `string[]`                | `['drs', 'https']` | URI schemes of outputs that may be fetched or downloaded               |
 
 The run ID can also be set with the `run-id` attribute (earlier versions read it from `runid`, which no longer works). `ioSchema`, `outputOptions`, `outputProvider` and `allowedSchemes` are properties only, without attributes; when `allowedSchemes` is unset, outputs use `['drs', 'https']`. The preview above adds `s3` because its provider resolves `s3` URIs: add a scheme only if your `outputProvider` handles it safely.

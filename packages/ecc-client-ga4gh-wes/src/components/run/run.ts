@@ -48,6 +48,32 @@ const RUN_FILE_MAX_BYTES = 1024 * 1024;
 /** Files named in one task's system logs that are offered at most */
 const RUN_FILES_PER_TASK = 20;
 
+/**
+ * The schema of a file reference without a media type: its viewer follows
+ * the file's extension
+ */
+const FILE_SCHEMA = { type: "string", "x-ga4gh-file": { kind: "file" } };
+
+/** Lists of more output URLs than this are shown as JSON, not as files */
+const MAX_LISTED_FILES = 1000;
+
+/**
+ * The profile's viewer for a file URL by its extension, for outputs without
+ * an IO schema: HTML reports in a sandboxed frame, CSV and TSV as tables
+ */
+function viewerByExtension(uri: string): string | undefined {
+  const path = uri.split(/[?#]/)[0].toLowerCase();
+  if (/\.html?$/.test(path)) return "html-viewer";
+  if (/\.(csv|tsv|tab)$/.test(path)) return "table-viewer";
+  return undefined;
+}
+
+/** A file reference with the viewer that fits `uri`, if any. */
+function fileSchemaFor(uri: string): Record<string, unknown> {
+  const viewer = viewerByExtension(uri);
+  return viewer ? { ...FILE_SCHEMA, "x-ga4gh-ui-widget": viewer } : FILE_SCHEMA;
+}
+
 /** HTTP(S) URLs in a line of a log */
 const URL_PATTERN = /\bhttps?:\/\/[^\s"'<>`]+/gi;
 
@@ -98,7 +124,9 @@ const errorMessage = (err: unknown) =>
  * @property {unknown} ioSchema - The workflow's GA4GH IO Schema (optional).
  *   With it, the Outputs tab shows the normalised outputs of a run that has
  *   ended, each by its title, description and viewer hint; without it, the
- *   raw `RunLog.outputs`.
+ *   outputs of an ended run that are file URLs `outputProvider` accepts
+ *   (or lists of them) as files, other outputs as text or JSON, or the raw
+ *   `RunLog.outputs` if none is such a file URL.
  * @property {OutputOptions | Function} outputOptions - What the deployment
  *   knows about where the run keeps its files (`outputDir`, `localDir`,
  *   `files`), or a function of the run log that returns it (also as a
@@ -152,6 +180,11 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private declaredOutputs: Record<string, unknown> = {};
   @state() private normalising = false;
   @state() private outputsError?: string;
+  /** Why the output element couldn't be loaded, if it couldn't */
+  @state() private runOutputLoadError?: string;
+  private runOutputLoading?: Promise<unknown>;
+  /** Whether outputs listed without an IO schema are shown as raw JSON */
+  @state() private outputsAsJson = false;
 
   /** Number of the latest normalisation, to drop results of older ones */
   private normalisations = 0;
@@ -388,6 +421,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     this.error = null;
     this.refreshError = undefined;
     this.run = null;
+    this.outputsAsJson = false;
     this.clearLogs();
     this.resetTasks();
 
@@ -1013,6 +1047,29 @@ export class ECCClientGa4ghWesRun extends LitElement {
     }
   }
 
+  /**
+   * Loads the output element once, as with a schema (it upgrades when
+   * defined); if that fails, the outputs are shown as JSON with a notice.
+   */
+  private loadRunOutput(): void {
+    this.runOutputLoading ??= import("../run-output/index.js").catch(
+      (err: unknown) => {
+        this.runOutputLoading = undefined;
+        this.runOutputLoadError = errorMessage(err);
+      }
+    );
+  }
+
+  /** The allowed URI schemes: `allowedSchemes`, or the default. */
+  private schemes(): readonly string[] {
+    // Entries that aren't text (from JavaScript) are left out
+    return Array.isArray(this.allowedSchemes)
+      ? this.allowedSchemes.filter(
+          (scheme): scheme is string => typeof scheme === "string"
+        )
+      : DEFAULT_ALLOWED_SCHEMES;
+  }
+
   /** Whether the run shown is in a final state. */
   private runEnded(): boolean {
     return !!this.run && FINAL_STATES.includes(this.run.state);
@@ -1073,9 +1130,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private runFileUrls(lines: string[]): string[] {
     const provider = this.outputProvider;
     if (typeof provider?.accepts !== "function") return [];
-    const schemes = Array.isArray(this.allowedSchemes)
-      ? this.allowedSchemes
-      : DEFAULT_ALLOWED_SCHEMES;
+    const schemes = this.schemes();
     const found = new Set<string>();
     const candidates = lines.flatMap(
       (line) => String(line).match(URL_PATTERN) ?? []
@@ -1552,7 +1607,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       .schema=${schema as Record<string, unknown>}
       .value=${value}
       .provider=${this.outputProvider}
-      .allowedSchemes=${this.allowedSchemes ?? [...DEFAULT_ALLOWED_SCHEMES]}
+      .allowedSchemes=${[...this.schemes()]}
     ></ecc-client-ga4gh-wes-run-output>`;
   }
 
@@ -1691,7 +1746,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
                 type: "array",
                 title: "Other files",
                 description: "Files of the run that no output describes.",
-                items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+                items: FILE_SCHEMA,
               },
               result.unmatchedFiles
             )
@@ -1725,7 +1780,129 @@ export class ECCClientGa4ghWesRun extends LitElement {
         </div>
       `;
     }
-    return html` <div class="mt-4">${this.renderRawOutputs()}</div> `;
+    return html`<div class="mt-4">${this.renderUnschemedOutputs()}</div>`;
+  }
+
+  /**
+   * A schema for an output without an IO schema, derived from its value: a
+   * file reference for a URL that `isFile` takes, with the viewer that fits
+   * its extension; an array of them for a non-empty list of such URLs
+   * (with a viewer only if all fit the same); or `undefined` for anything
+   * else (shown as text or JSON).
+   */
+  private static fileSchemaOf(
+    name: string,
+    value: unknown,
+    isFile: (item: unknown) => item is string
+  ): unknown {
+    if (isFile(value)) return { ...fileSchemaFor(value), title: name };
+    if (
+      Array.isArray(value) &&
+      value.length > 0 &&
+      // Longer lists are shown as JSON, not checked item by item
+      value.length <= MAX_LISTED_FILES &&
+      value.every(isFile)
+    ) {
+      const viewers = new Set(value.map(viewerByExtension));
+      return {
+        type: "array",
+        title: name,
+        items: viewers.size === 1 ? fileSchemaFor(value[0]) : FILE_SCHEMA,
+      };
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether a value of a run is a file to offer: an absolute URI whose
+   * scheme is allowed and that `outputProvider.accepts()` takes for this
+   * run (values come from the run, like URLs in its logs).
+   */
+  private isRunFile(item: unknown): item is string {
+    if (typeof item !== "string") return false;
+    const provider = this.outputProvider;
+    if (typeof provider?.accepts !== "function") return false;
+    if (checkOutputUri(item, this.schemes()) !== null) return false;
+    try {
+      return provider.accepts(item, { runId: this.run?.run_id ?? "" }) === true;
+    } catch {
+      // A provider that fails to decide accepts nothing
+      return false;
+    }
+  }
+
+  /**
+   * The Outputs tab without an IO schema: if the run has ended and any
+   * top-level output is a file URL that `outputProvider` accepts (or a
+   * list of them), each output is listed as
+   * `ecc-client-ga4gh-wes-run-output` shows it, files with Copy, Download
+   * and a viewer that fits their extension, other values as text or JSON;
+   * a toggle shows the raw outputs. Otherwise the raw outputs, as reported.
+   */
+  private renderUnschemedOutputs() {
+    const outputs = this.run?.outputs;
+    const isFile = (item: unknown): item is string => this.isRunFile(item);
+    // Files are offered once the run has ended, not while being written
+    const entries =
+      this.runEnded() &&
+      outputs &&
+      typeof outputs === "object" &&
+      !Array.isArray(outputs)
+        ? Object.entries(outputs).map(
+            ([name, value]) =>
+              [
+                name,
+                value,
+                ECCClientGa4ghWesRun.fileSchemaOf(name, value, isFile),
+              ] as const
+          )
+        : [];
+    if (!entries.some(([, , schema]) => schema !== undefined)) {
+      return this.renderRawOutputs();
+    }
+    if (this.runOutputLoadError) {
+      return html`<div class="flex flex-col gap-3" data-outputs>
+        ${ECCClientGa4ghWesRun.renderNotice(
+          "error",
+          `The outputs can't be listed: ${this.runOutputLoadError}`,
+          true
+        )}
+        ${this.renderRawOutputs()}
+      </div>`;
+    }
+    this.loadRunOutput();
+    const toggle = html`<div class="flex justify-end">
+      <ecc-utils-design-button
+        size="sm"
+        variant="outline"
+        data-show-json
+        @click=${() => {
+          this.outputsAsJson = !this.outputsAsJson;
+        }}
+        >${this.outputsAsJson
+          ? "Show as list"
+          : "Show as JSON"}</ecc-utils-design-button
+      >
+    </div>`;
+    const runState = this.run?.state;
+    return html`<div class="flex flex-col gap-3" data-outputs>
+      ${toggle}
+      ${runState !== "COMPLETE"
+        ? ECCClientGa4ghWesRun.renderNotice(
+            "partial",
+            `The run didn't complete (${runState}): these outputs may be incomplete.`,
+            true
+          )
+        : nothing}
+      ${this.outputsAsJson
+        ? this.renderRawOutputs()
+        : html`<div>
+            ${entries.map(([name, value, schema]) =>
+              // Other values without a description, and never as links
+              this.renderOutput(name, schema ?? { title: name }, value)
+            )}
+          </div>`}
+    </div>`;
   }
 
   private hasTaskLogs(): boolean {
