@@ -2113,7 +2113,7 @@ describe("ecc-client-ga4gh-wes-run whole logs", () => {
       ])
     );
     await waitUntil(() => stdout(el) === "all", "not shown");
-    expect(truncatedNote(el)?.textContent).to.equal(undefined);
+    expect(truncatedNote(el)).to.equal(null);
   });
 
   it("downloads a log that the output provider accepts", async () => {
@@ -2145,7 +2145,7 @@ describe("ecc-client-ga4gh-wes-run whole logs", () => {
       runFileProvider()
     );
     await waitUntil(() => stdout(el) === "log", "not shown");
-    expect(logDownload(el)?.textContent).to.equal(undefined);
+    expect(logDownload(el)).to.equal(null);
   });
 
   it("offers no download without an output provider", async () => {
@@ -2153,6 +2153,131 @@ describe("ecc-client-ga4gh-wes-run whole logs", () => {
       new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), ["log"])
     );
     await waitUntil(() => stdout(el) === "log", "not shown");
-    expect(logDownload(el)?.textContent).to.equal(undefined);
+    expect(logDownload(el)).to.equal(null);
+  });
+
+  it("drops the note when a refresh brings the whole log", async () => {
+    const provider = new LogProvider(
+      withRunLog("RUNNING", { stdout: LOG_URL }),
+      [{ text: "tail", size: 20 * 1024, truncated: true }, "whole"]
+    );
+    const el = await renderRun(provider);
+    await waitUntil(() => truncatedNote(el), "no note");
+    await el.refresh();
+    await waitUntil(() => stdout(el) === "whole", "not refreshed");
+    expect(truncatedNote(el)).to.equal(null);
+  });
+
+  it("drops the note when the log can't be loaded again", async () => {
+    const provider = new LogProvider(
+      withRunLog("RUNNING", { stdout: LOG_URL }),
+      [
+        { text: "tail", size: 20 * 1024, truncated: true },
+        new HttpError(404, "HTTP 404"),
+        new HttpError(500, "HTTP 500"),
+      ]
+    );
+    const el = await renderRun(provider);
+    await waitUntil(() => truncatedNote(el), "no note");
+    await el.refresh();
+    await waitUntil(
+      () => logNote(el, "stdout")?.dataset.logNote === "pending",
+      "not pending"
+    );
+    await el.refresh();
+    await waitUntil(
+      () => stdout(el)?.startsWith("Error loading log"),
+      "no error"
+    );
+    expect(truncatedNote(el)).to.equal(null);
+  });
+
+  it("says so without sizes if the size is below what is shown", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), [
+        { text: "x".repeat(2048), size: 100, truncated: true },
+      ])
+    );
+    await waitUntil(() => truncatedNote(el), "no note");
+    expect(truncatedNote(el)?.textContent?.trim()).to.equal(
+      "Showing only the end of the log."
+    );
+  });
+
+  it("gives small sizes with one decimal", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), [
+        { text: "x".repeat(300), size: 1536, truncated: true },
+      ])
+    );
+    await waitUntil(() => truncatedNote(el), "no note");
+    expect(truncatedNote(el)?.textContent?.trim()).to.equal(
+      "Showing the last 0.3 KiB of 1.5 KiB."
+    );
+  });
+
+  it("takes odd answers of getLog() safely", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), [
+        { truncated: true, size: -1 } as unknown as LogText,
+      ])
+    );
+    await waitUntil(
+      () => logNote(el, "stdout")?.dataset.logNote === "empty",
+      "no empty note"
+    );
+    expect(truncatedNote(el)).to.equal(null);
+  });
+
+  it("says that a task's log shows only its end", async () => {
+    const el = await renderOpenTask(
+      new LogProvider(
+        withTask("COMPLETE", {
+          start_time: "2026-12-07T10:00:00Z",
+          stdout: LOG_URL,
+        }),
+        [{ text: "tail", size: 20 * 1024, truncated: true }]
+      )
+    );
+    await waitUntil(() => truncatedNote(el), "no note");
+  });
+
+  it("reports a download of a log that fails under its pane", async () => {
+    const outputProvider = {
+      ...runFileProvider(),
+      getDownloadUrl: async () => {
+        throw new Error("no link");
+      },
+    };
+    const el = await renderRun(
+      new LogProvider(withRunLog("COMPLETE", { stdout: LOG_URL }), ["log"]),
+      outputProvider
+    );
+    await waitUntil(() => logDownload(el), "no button");
+    logDownload(el)?.click();
+    await waitUntil(
+      () =>
+        el.shadowRoot?.querySelector(
+          '[data-log-download-error][data-log-stream="stdout"]'
+        ),
+      "no error"
+    );
+    expect(
+      el.shadowRoot?.querySelector("[data-log-download-error]")?.textContent
+    ).to.contain("no link");
+  });
+
+  it("offers no download while a log isn't available yet", async () => {
+    const el = await renderRun(
+      new LogProvider(withRunLog("RUNNING", { stdout: LOG_URL }), [
+        new HttpError(404, "HTTP 404"),
+      ]),
+      runFileProvider()
+    );
+    await waitUntil(
+      () => logNote(el, "stdout")?.dataset.logNote === "pending",
+      "not pending"
+    );
+    expect(logDownload(el)).to.equal(null);
   });
 });

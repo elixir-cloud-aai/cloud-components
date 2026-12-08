@@ -30,7 +30,7 @@ export interface WesProvider {
     pageSize?: number,
     pageToken?: string
   ): Promise<TaskListResponse>;
-  getLog?(url: string): Promise<string | LogText>;
+  getLog?(url: string): Promise<string | LogText>; // LogText: see getLog() below
 }
 ```
 
@@ -183,7 +183,7 @@ interface LogText {
 }
 ```
 
-A plain string is a whole log. A provider that shortens long logs (e.g. to their last 64 KiB, to keep the page responsive) returns a `LogText` with `truncated: true` and, if it knows it, the `size` of the whole log: the run element then says "Showing the last N KiB of M KiB." under the log ("Showing only the end of the log." without `size`). `LogText` is exported from `@elixir-cloud/wes/providers`. `RestWesProvider` returns whole logs as strings.
+A plain string is a whole log. A provider that shortens long logs (e.g. to their last 64 KiB, to keep the page responsive) returns a `LogText` with `truncated: true` and, if it knows it, the `size` of the whole log: the run element then says "Showing the last N KiB of M KiB." under the log ("Showing only the end of the log." without `size`, or if `size` is below the bytes shown). `LogText` is exported from `@elixir-cloud/wes/providers`. `RestWesProvider` returns whole logs as strings.
 
 
 

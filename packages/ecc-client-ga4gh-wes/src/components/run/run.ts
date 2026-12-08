@@ -1054,6 +1054,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       if (statusOf(err) === 404 && !ended()) {
         this.pendingLogs = new Set(this.pendingLogs).add(key);
         this.logContents = { ...this.logContents, [key]: "" };
+        this.dropLogExtent(key);
         return;
       }
       if (this.pendingLogs.has(key)) {
@@ -1067,7 +1068,16 @@ export class ECCClientGa4ghWesRun extends LitElement {
         ...this.logContents,
         [key]: `${LOG_ERROR}${errorMessage(err)}`,
       };
+      this.dropLogExtent(key);
     }
+  }
+
+  /** Forgets that the log under `key` was shortened. */
+  private dropLogExtent(key: string): void {
+    if (!(key in this.logExtents)) return;
+    const extents = { ...this.logExtents };
+    delete extents[key];
+    this.logExtents = extents;
   }
 
   /** The allowed URI schemes: `allowedSchemes`, or the default. */
@@ -1394,8 +1404,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
     }
     const extent = note ? undefined : this.logExtents[key];
     // The whole log, through the output provider, once it is there
-    const downloadable =
-      !!raw && note !== "pending" && this.runFileUrls([raw]).includes(raw);
+    const downloadable = !!raw && note !== "pending" && this.isRunFile(raw);
+    // Errors share the map of files in system logs, whose keys start with
+    // a task index, never with "log "
     const downloadKey = `log ${key}`;
     const downloadError = this.runFileErrors.get(downloadKey);
     return html`${ECCClientGa4ghWesRun.renderLogHint(raw)}
@@ -1449,8 +1460,14 @@ export class ECCClientGa4ghWesRun extends LitElement {
     shown: number;
     size?: number;
   }): string {
-    const kib = (bytes: number) => Math.round(bytes / 1024);
-    return extent.size === undefined
+    // Whole KiB from 10 KiB on, one decimal below, never 0 for some bytes
+    const kib = (bytes: number) => {
+      const value = bytes / 1024;
+      if (value >= 10) return String(Math.round(value));
+      return String(Math.max(Math.round(value * 10) / 10, bytes > 0 ? 0.1 : 0));
+    };
+    // A size below what is shown is not the whole log's
+    return extent.size === undefined || extent.size < extent.shown
       ? "Showing only the end of the log."
       : `Showing the last ${kib(extent.shown)} KiB of ${kib(extent.size)} KiB.`;
   }
