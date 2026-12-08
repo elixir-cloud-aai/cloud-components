@@ -321,32 +321,60 @@ const HTML_OUTPUT_BASE_CSS =
   "table{border-collapse:collapse}td,th{padding:4px 8px;border-bottom:1px solid #e4e4e7}";
 
 /**
- * Elements removed from HTML outputs: `base` and `meta` policies, which
- * would override those of the preview, and every `link`. Some `link`s make
- * the browser contact a host without a request that the CSP covers
- * (`preconnect`, `dns-prefetch`, and whatever `rel` values browsers add),
- * and the CSP blocks what the others load (stylesheets, icons, preloads),
- * so previews need none of them.
+ * Elements removed from HTML outputs (a selector):
+ *
+ * - `base` and `meta` policies, which would override those of the preview.
+ * - Every `link`: some make the browser contact a host without a request
+ *   that the CSP covers (`preconnect`, `dns-prefetch`, and whatever `rel`
+ *   values browsers add), and the CSP blocks what the others load
+ *   (stylesheets, icons, preloads), so previews need none of them.
+ * - `template`: its content isn't searched when cleaning, but becomes part
+ *   of the page in the frame as a declarative shadow root.
+ * - Nested frames and plugins (`iframe` with its own `srcdoc`, `frame`,
+ *   `frameset`, `object`, `embed`), whose content isn't cleaned either.
  */
-const HTML_OUTPUT_REMOVED = "base, link, meta[http-equiv], meta[name]";
+const HTML_OUTPUT_REMOVED_SELECTOR =
+  "base, link, meta[http-equiv], meta[name], template, iframe, frame, frameset, object, embed";
 
 /**
- * How often HTML outputs are parsed again at most, until parsing no longer
- * changes them (see `htmlSrcdoc`).
+ * How often `htmlSrcdoc` parses cleaned HTML again at most, until parsing
+ * no longer changes it.
  */
-const HTML_OUTPUT_MAX_PASSES = 5;
+export const HTML_OUTPUT_MAX_PASSES = 5;
 
-/** HTML output without what `htmlSrcdoc` removes, serialized. */
+/**
+ * HTML output without what `htmlSrcdoc` removes, serialized. It is parsed
+ * in standards mode, as in the frame.
+ */
 function cleanHtml(markup: string): string {
-  const doc = new DOMParser().parseFromString(markup, "text/html");
+  const doc = new DOMParser().parseFromString(
+    `<!DOCTYPE html>${markup}`,
+    "text/html"
+  );
   doc
-    .querySelectorAll(HTML_OUTPUT_REMOVED)
+    .querySelectorAll(HTML_OUTPUT_REMOVED_SELECTOR)
     .forEach((element) => element.remove());
   doc.querySelectorAll("[target], [referrerpolicy]").forEach((element) => {
     element.removeAttribute("target");
     element.removeAttribute("referrerpolicy");
   });
   return doc.documentElement.outerHTML;
+}
+
+/**
+ * The markup cleaned until parsing it again changes nothing (parsing
+ * serialized markup again can give other elements than the first parse, a
+ * mutation), or `undefined` if it still changes after
+ * `HTML_OUTPUT_MAX_PASSES` passes.
+ */
+function stableCleanHtml(markup: string): string | undefined {
+  let clean = cleanHtml(markup);
+  for (let pass = 0; pass < HTML_OUTPUT_MAX_PASSES; pass += 1) {
+    const again = cleanHtml(clean);
+    if (again === clean) return clean;
+    clean = again;
+  }
+  return undefined;
 }
 
 /**
@@ -358,25 +386,16 @@ function cleanHtml(markup: string): string {
  * clicked links can't load other pages, which the CSP doesn't cover, into
  * the frame. The markup's own `base`, `meta` policies, and `target` and
  * `referrerpolicy` attributes are removed first, as they would override
- * that, and so are its `link` elements, as some of them contact hosts
- * without a request. The markup is parsed by `DOMParser`, which runs no
- * scripts and loads nothing.
- *
- * Parsing serialized markup again can give other elements than the first
- * parse (a mutation), so the result is parsed and cleaned again until
- * nothing changes; markup that still changes after a few passes isn't
- * shown.
+ * that, and so are the elements that contact hosts without a request the
+ * CSP covers (`link`) or hold content that isn't cleaned (`template`,
+ * nested frames; see `HTML_OUTPUT_REMOVED_SELECTOR`). The markup is parsed
+ * by `DOMParser`, which runs no scripts and loads nothing. Markup that
+ * still changes when parsed again after a few passes is replaced by a
+ * notice.
  */
 export function htmlSrcdoc(markup: string): string {
-  let clean = cleanHtml(markup);
-  for (let pass = 1; ; pass += 1) {
-    const again = cleanHtml(clean);
-    if (again === clean) break;
-    if (pass >= HTML_OUTPUT_MAX_PASSES) {
-      clean = "<p>This HTML can't be shown safely. Download it instead.</p>";
-      break;
-    }
-    clean = again;
-  }
+  const clean =
+    stableCleanHtml(markup) ??
+    "<p>This HTML can't be shown safely. Download it instead.</p>";
   return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${HTML_OUTPUT_CSP}"><meta name="referrer" content="no-referrer"><base target="_blank"><style>${HTML_OUTPUT_BASE_CSS}</style>${clean}`;
 }
