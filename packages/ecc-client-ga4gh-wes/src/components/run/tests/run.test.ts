@@ -1834,3 +1834,91 @@ describe("ecc-client-ga4gh-wes-run log streams", () => {
     );
   });
 });
+
+/** The outputs shown, with the schema each one got. */
+const shownWithSchema = (el: ECCClientGa4ghWesRun) =>
+  [
+    ...(el.shadowRoot?.querySelectorAll<ECCClientGa4ghWesRunOutput>(
+      "ecc-client-ga4gh-wes-run-output"
+    ) ?? []),
+  ].map((output) => ({
+    name: output.name,
+    value: output.value,
+    schema: output.schema,
+  }));
+
+const rawOutputs = (el: ECCClientGa4ghWesRun) =>
+  el.shadowRoot?.querySelector<HTMLElement & { value: string }>(
+    "[data-raw-outputs]"
+  )?.value;
+
+describe("ecc-client-ga4gh-wes-run outputs without a schema", () => {
+  const REPORT = "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files/r.html";
+  const BAM = "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files/a.bam";
+
+  it("lists outputs that are file URLs, and others as values", async () => {
+    const el = await render(
+      runLog("COMPLETE", { report: REPORT, reads: [BAM, REPORT], counts: 3 })
+    );
+    await waitUntil(() => shownWithSchema(el).length === 3, "not listed");
+    expect(shownWithSchema(el)).to.deep.equal([
+      {
+        name: "report",
+        value: REPORT,
+        schema: {
+          type: "string",
+          title: "report",
+          "x-ga4gh-file": { kind: "file" },
+        },
+      },
+      {
+        name: "reads",
+        value: [BAM, REPORT],
+        schema: {
+          type: "array",
+          title: "reads",
+          items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+        },
+      },
+      { name: "counts", value: 3, schema: { title: "counts" } },
+    ]);
+    expect(rawOutputs(el)).to.equal(undefined);
+  });
+
+  it("shows the raw outputs as JSON on request, and the list again", async () => {
+    const el = await render(runLog("COMPLETE", { report: REPORT }));
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+    const toggle = () =>
+      el.shadowRoot?.querySelector<HTMLElement>("[data-show-json]");
+    toggle()?.click();
+    await el.updateComplete;
+    expect(rawOutputs(el)).to.contain(REPORT);
+    expect(shownWithSchema(el)).to.deep.equal([]);
+    expect(toggle()?.textContent?.trim()).to.equal("Show as list");
+    toggle()?.click();
+    await el.updateComplete;
+    expect(shownWithSchema(el).length).to.equal(1);
+  });
+
+  it("takes only URIs whose scheme is allowed as files", async () => {
+    const el = await render(
+      runLog("COMPLETE", { report: "s3://bucket/r.html", other: [REPORT, 1] })
+    );
+    expect(rawOutputs(el)).to.contain("s3://bucket/r.html");
+    expect(shownWithSchema(el)).to.deep.equal([]);
+  });
+
+  it("follows the app's allowed schemes", async () => {
+    const el = await render(runLog("COMPLETE", { report: "s3://bucket/r" }), {
+      allowedSchemes: ["s3"],
+    });
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+    expect(shownWithSchema(el)[0].schema).to.have.property("x-ga4gh-file");
+  });
+
+  it("keeps showing outputs without files as JSON", async () => {
+    const el = await render(runLog("COMPLETE", { counts: 3, empty: [] }));
+    expect(rawOutputs(el)).to.contain("counts");
+    expect(el.shadowRoot?.querySelector("[data-show-json]")).to.equal(null);
+  });
+});

@@ -132,9 +132,13 @@ const outputProvider: WesOutputProvider = {
 
 A file shown stays shown on `refresh()`; files are hidden when another run is shown.
 
+### Outputs without an IO schema
+
+Without an IO schema, the Outputs tab lists the run's outputs if any top-level output is a file URL: an absolute URI whose scheme is in `allowedSchemes`, or a non-empty list of them (e.g. `{ "report.html": "https://wes.example.org/.../files/report.html" }`, as Snakemake or Nextflow runs often report them). Each output is shown as [`ecc-client-ga4gh-wes-run-output`](./run-output) shows it: files with View (where a viewer fits their file extension), Copy and Download through `outputProvider`, other values as JSON. A "Show as JSON" button switches to the raw outputs and back. Outputs without any file URL are shown as the server reports them (JSON), as before.
+
 ### Outputs with an IO schema
 
-Without an IO schema, the Outputs tab shows `RunLog.outputs` as the server reports it. With the workflow's [IO schema](../io-schema) (`ioSchema`), it shows the [normalised outputs](../io-schema#run-outputs) of a run that has ended: each output by its title and description, with its viewer hint (a table, an HTML report in a sandboxed frame) and download, as [`ecc-client-ga4gh-wes-run-output`](./run-output) shows it. Only URIs with a scheme from `allowedSchemes` are fetched or offered for download, through `outputProvider`.
+With the workflow's [IO schema](../io-schema) (`ioSchema`), it shows the [normalised outputs](../io-schema#run-outputs) of a run that has ended: each output by its title and description, with its viewer hint (a table, an HTML report in a sandboxed frame) and download, as [`ecc-client-ga4gh-wes-run-output`](./run-output) shows it. Only URIs with a scheme from `allowedSchemes` are fetched or offered for download, through `outputProvider`.
 
 - While the run hasn't ended, the tab says that outputs are shown when it has (without the raw outputs).
 - Outputs of a run that didn't complete are shown with a warning that they may be incomplete; invalid ones are left out and named.

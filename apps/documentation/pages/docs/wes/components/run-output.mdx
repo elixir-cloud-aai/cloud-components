@@ -14,6 +14,8 @@ import RunOutputPreview from '@/components/packages/wes/RunOutputPreview'
 
 The `ecc-client-ga4gh-wes-run-output` component shows one output of a workflow run, as the workflow's [GA4GH IO Schema](https://github.com/elixir-cloud-aai/ga4gh-io-schema) describes it (version 0.3.0, commit [`2c3dc49`](https://github.com/elixir-cloud-aai/ga4gh-io-schema/tree/2c3dc49ad89f0a556272f160369a2a2d7a21dac3)). Pass it the output's schema and its value from the run's outputs; render one per output, e.g. in the `outputs` slot of [`ecc-client-ga4gh-wes-run`](./run).
 
+Without an IO schema, [`ecc-client-ga4gh-wes-run`](./run#outputs-without-an-io-schema) derives a schema for each output that is a file URL (`{ "type": "string", "x-ga4gh-file": { "kind": "file" } }`, or an array of them), so that its viewer follows the file extension, as for schemas that give no media type.
+
 Each output is a row with its title, file name and description, and buttons to copy the URI and download the file:
 
 | Output | Shown as |

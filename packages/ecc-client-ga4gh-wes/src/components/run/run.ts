@@ -98,7 +98,8 @@ const errorMessage = (err: unknown) =>
  * @property {unknown} ioSchema - The workflow's GA4GH IO Schema (optional).
  *   With it, the Outputs tab shows the normalised outputs of a run that has
  *   ended, each by its title, description and viewer hint; without it, the
- *   raw `RunLog.outputs`.
+ *   outputs that are file URLs (or lists of them) as files, other outputs
+ *   as JSON, or the raw `RunLog.outputs` if none is a file URL.
  * @property {OutputOptions | Function} outputOptions - What the deployment
  *   knows about where the run keeps its files (`outputDir`, `localDir`,
  *   `files`), or a function of the run log that returns it (also as a
@@ -152,6 +153,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private declaredOutputs: Record<string, unknown> = {};
   @state() private normalising = false;
   @state() private outputsError?: string;
+  /** Whether outputs listed without an IO schema are shown as raw JSON */
+  @state() private outputsAsJson = false;
 
   /** Number of the latest normalisation, to drop results of older ones */
   private normalisations = 0;
@@ -1725,7 +1728,77 @@ export class ECCClientGa4ghWesRun extends LitElement {
         </div>
       `;
     }
-    return html` <div class="mt-4">${this.renderRawOutputs()}</div> `;
+    return html`<div class="mt-4">${this.renderUnschemedOutputs()}</div>`;
+  }
+
+  /**
+   * A schema for an output without an IO schema, derived from its value: a
+   * file reference for an absolute URI whose scheme is allowed, an array
+   * of them for a non-empty list of such URIs, or `undefined` for anything
+   * else (shown as JSON).
+   */
+  private fileSchemaOf(name: string, value: unknown): unknown {
+    const schemes = Array.isArray(this.allowedSchemes)
+      ? this.allowedSchemes
+      : DEFAULT_ALLOWED_SCHEMES;
+    const isFile = (item: unknown) =>
+      typeof item === "string" && checkOutputUri(item, schemes) === null;
+    // As with schemas that give no media type: the viewer follows the
+    // file's extension
+    const file = { type: "string", "x-ga4gh-file": { kind: "file" } };
+    if (isFile(value)) return { ...file, title: name };
+    if (Array.isArray(value) && value.length > 0 && value.every(isFile)) {
+      return { type: "array", title: name, items: file };
+    }
+    return undefined;
+  }
+
+  /**
+   * The Outputs tab without an IO schema: if any top-level output is a
+   * file URL (or a list of them), each output is listed as
+   * `ecc-client-ga4gh-wes-run-output` shows it, files with View, Copy and
+   * Download through `outputProvider`, other values as JSON; a toggle
+   * shows the raw outputs. Otherwise the raw outputs, as reported.
+   */
+  private renderUnschemedOutputs() {
+    const outputs = this.run?.outputs;
+    const entries =
+      outputs && typeof outputs === "object" && !Array.isArray(outputs)
+        ? Object.entries(outputs).map(
+            ([name, value]) =>
+              [name, value, this.fileSchemaOf(name, value)] as const
+          )
+        : [];
+    if (!entries.some(([, , schema]) => schema !== undefined)) {
+      return this.renderRawOutputs();
+    }
+    // Loaded on demand, as with a schema: the element upgrades when defined
+    // eslint-disable-next-line no-void
+    void import("../run-output/index.js");
+    const toggle = html`<div class="flex justify-end">
+      <ecc-utils-design-button
+        size="sm"
+        variant="outline"
+        data-show-json
+        @click=${() => {
+          this.outputsAsJson = !this.outputsAsJson;
+        }}
+        >${this.outputsAsJson
+          ? "Show as list"
+          : "Show as JSON"}</ecc-utils-design-button
+      >
+    </div>`;
+    return html`<div class="flex flex-col gap-3" data-outputs>
+      ${toggle}
+      ${this.outputsAsJson
+        ? this.renderRawOutputs()
+        : html`<div>
+            ${entries.map(([name, value, schema]) =>
+              // Other values without a description, and never as links
+              this.renderOutput(name, schema ?? { title: name }, value)
+            )}
+          </div>`}
+    </div>`;
   }
 
   private hasTaskLogs(): boolean {
