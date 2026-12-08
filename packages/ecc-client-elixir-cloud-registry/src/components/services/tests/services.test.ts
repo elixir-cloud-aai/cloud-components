@@ -167,7 +167,7 @@ describe("ecc-client-elixir-cloud-registry-services", () => {
   it("creates a provider for baseUrl", async () => {
     const el = await fixture<El>(
       html`<ecc-client-elixir-cloud-registry-services
-        baseUrl=${BASE_URL}
+        base-url=${BASE_URL}
       ></ecc-client-elixir-cloud-registry-services>`
     );
 
@@ -663,7 +663,7 @@ describe("ecc-client-elixir-cloud-registry-services", () => {
   it("creates a new provider when baseUrl changes", async () => {
     const el = await fixture<El>(
       html`<ecc-client-elixir-cloud-registry-services
-        baseUrl=${BASE_URL}
+        base-url=${BASE_URL}
       ></ecc-client-elixir-cloud-registry-services>`
     );
     const first = list(el).provider;

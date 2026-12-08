@@ -39,8 +39,12 @@ export class ECCClientGa4ghDrsObject extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ type: String, reflect: true }) objectId = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
+  @property({ type: String, reflect: true, attribute: "object-id" })
+  objectId = "";
+
   @property({ type: Boolean, reflect: true }) expand = false;
   @property({ attribute: false }) provider?: DrsProvider;
 

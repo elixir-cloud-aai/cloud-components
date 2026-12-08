@@ -44,8 +44,12 @@ export class ECCClientGa4ghTrsTools extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ type: Number, reflect: true }) pageSize = 5;
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
+  @property({ type: Number, reflect: true, attribute: "page-size" })
+  pageSize = 5;
+
   @property({ type: Boolean, reflect: true }) filter = true;
   @property({ type: Boolean, reflect: true }) search = true;
   @property({ attribute: false, reflect: true }) provider?: TrsProvider;
@@ -444,7 +448,7 @@ export class ECCClientGa4ghTrsTools extends LitElement {
             : ""}
 
           <ecc-utils-design-pagination-item>
-            <ecc-utils-design-pagination-link isActive>
+            <ecc-utils-design-pagination-link .isActive=${true}>
               ${this.currentPage}
             </ecc-utils-design-pagination-link>
           </ecc-utils-design-pagination-item>

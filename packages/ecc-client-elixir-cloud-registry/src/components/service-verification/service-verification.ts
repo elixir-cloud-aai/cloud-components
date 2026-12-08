@@ -54,7 +54,9 @@ export class ECCClientElixirCloudRegistryServiceVerification extends LitElement 
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
   @property({ attribute: false }) provider?: CloudRegistryProvider;
 
   /** ID of the service; defaults to the ID of `service` */

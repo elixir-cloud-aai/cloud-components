@@ -48,9 +48,13 @@ export class ECCClientGa4ghTrsTool extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ type: String, reflect: true }) toolId = "";
-  @property({ type: String, reflect: true }) toolUrl = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
+  @property({ type: String, reflect: true, attribute: "tool-id" }) toolId = "";
+  @property({ type: String, reflect: true, attribute: "tool-url" })
+  toolUrl = "";
+
   @property({ attribute: false }) provider?: TrsProvider;
 
   @state() private tool: Tool | null = null;

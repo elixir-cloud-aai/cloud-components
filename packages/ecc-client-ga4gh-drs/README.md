@@ -21,7 +21,7 @@ npm install @elixir-cloud/drs
   </head>
   <body>
     <ecc-client-ga4gh-drs-objects
-      baseUrl="https://drs-filer-test.rahtiapp.fi/ga4gh/drs/v1"
+      base-url="https://drs-filer-test.rahtiapp.fi/ga4gh/drs/v1"
     ></ecc-client-ga4gh-drs-objects>
   </body>
 </html>

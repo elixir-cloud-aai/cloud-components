@@ -156,6 +156,10 @@ Some WES servers need more than the profile's binding gives. An engine profile (
 
 | Property         | Type                | Default            | Description |
 |------------------|---------------------|--------------------|-------------|
+| `baseUrl`        | `string`            | `""`               | Base URL of the WES API, used if no `provider` is set; attribute `base-url` |
+| `defaultWorkflowType` | `WorkflowType` | `"CWL"`            | Workflow type preselected in the form; attribute `default-workflow-type` |
+| `defaultParams`  | `object`            | `{}`               | Workflow parameters prefilled in the form; attribute `default-params` (JSON) |
+| `allowFileUpload` | `boolean`          | `true`             | Whether workflow attachments can be uploaded; attribute `allow-file-upload`, which only `"false"` turns off |
 | `provider`       | `WesProvider`       | `null`             | Data provider for submitting the run (see [Providers](/docs/wes/providers)) |
 | `ioSchema`       | `object`            | `undefined`        | An IO schema (GA4GH IO Schema Profile 0.3.0); switches to schema mode |
 | `trsToolVersion` | `TrsToolVersionRef` | `undefined`        | The TRS tool version to run in schema mode: `trsUrl`, `toolId`, `versionId`, and optionally `primaryDescriptorPath` (as TRS lists it; else the schema's `primary_descriptor_path`), `descriptorTypeVersions` (of the tool version) and `primaryDescriptorUrl` (for engine profiles) |

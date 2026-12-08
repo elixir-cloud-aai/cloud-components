@@ -21,7 +21,7 @@ npm install @elixir-cloud/trs
   </head>
   <body>
     <ecc-client-ga4gh-trs
-      baseUrl="https://trs-filer-test.rahtiapp.fi/ga4gh/trs/v2"
+      base-url="https://trs-filer-test.rahtiapp.fi/ga4gh/trs/v2"
     ></ecc-client-ga4gh-trs>
   </body>
 </html>

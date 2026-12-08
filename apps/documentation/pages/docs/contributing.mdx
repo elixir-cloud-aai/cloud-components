@@ -13,7 +13,9 @@ Keep the checks green: `CI passed` sums up the PR title, linting, tests
 `npm run build` and `npm test` locally before you push. After changes to
 `scripts/release.js`, also run `node --test scripts/release.test.js`; after
 changes to `scripts/utils.js` or `scripts/build.js`, also run
-`node --test scripts/utils.test.js`. CI runs the tests with
+`node --test scripts/utils.test.js`; after adding or changing component
+properties, also run `node --test scripts/property-attributes.test.js`.
+CI runs the tests with
 coverage (`npm run test -- -- --coverage`, which passes `--coverage`
 through npm and turbo to the test runner; Chromium only; each package's
 report is in its `coverage/` folder) and reports it to
@@ -30,6 +32,19 @@ package has one. That file is the entry of the package's `./utils` subpath
 apps can import without registering the components, so it must not import
 them. For the design package, CI checks this after the build
 (`node scripts/check-design-utils.mjs`).
+
+Every camelCase property of a component names its kebab-case attribute
+(`@property({ type: String, attribute: "run-id" }) runId = "";`), or
+`attribute: false` if it takes no attribute (most objects and arrays,
+providers, functions): without
+it, Lit maps `runId` to the attribute `runid`, and the `run-id` that HTML
+authors write does nothing. Markup on `ecc-` elements, in the sources
+as in the demos, READMEs and these pages, sets kebab-case attributes
+(`?is-active=${active}`) or properties (`.isActive=${active}`), never
+camelCase attributes, which HTML reads in lower case. Templates inside
+the packages prefer property bindings, which work with any version of the
+element they set. `scripts/property-attributes.test.js` checks the
+decorators and the markup.
 
 Changesets are not used; versions are set in the version bump pull
 request of each release (see "Releases").

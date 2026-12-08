@@ -21,7 +21,7 @@ npm install @elixir-cloud/drs-filer
   </head>
   <body>
     <ecc-client-elixir-drs-filer-object-create
-      baseUrl="https://drs-filer-test.rahtiapp.fi/ga4gh/drs/v1"
+      base-url="https://drs-filer-test.rahtiapp.fi/ga4gh/drs/v1"
     ></ecc-client-elixir-drs-filer-object-create>
   </body>
 </html>

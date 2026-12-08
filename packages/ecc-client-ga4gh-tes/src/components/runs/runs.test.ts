@@ -90,7 +90,7 @@ describe("ecc-client-ga4gh-tes-runs", () => {
     try {
       const el = await fixture<ECCClientGa4ghTesRuns>(
         html`<ecc-client-ga4gh-tes-runs
-          baseUrl="http://tes.test/ga4gh/tes/v1/"
+          base-url="http://tes.test/ga4gh/tes/v1/"
         ></ecc-client-ga4gh-tes-runs>`
       );
       await waitUntil(() => el.shadowRoot!.textContent!.includes("first"));
@@ -122,7 +122,7 @@ describe("ecc-client-ga4gh-tes-runs", () => {
     let requested: number | undefined;
     const el = await fixture<ECCClientGa4ghTesRuns>(
       html`<ecc-client-ga4gh-tes-runs
-        pageSize="5"
+        page-size="5"
         .provider=${mockProvider({
           listTasks: async (params) => {
             requested = params?.pageSize;

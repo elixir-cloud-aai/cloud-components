@@ -44,8 +44,10 @@ export class ECCClientGa4ghTesRun extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ type: String, reflect: true }) runId = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
+  @property({ type: String, reflect: true, attribute: "run-id" }) runId = "";
   @property({ attribute: false }) provider?: TesProvider;
 
   @state() private task: Task | null = null;

@@ -36,8 +36,12 @@ export class ECCClientGa4ghDrsObjects extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ type: Number, reflect: true }) pageSize = 10;
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
+  @property({ type: Number, reflect: true, attribute: "page-size" })
+  pageSize = 10;
+
   @property({ type: Boolean, reflect: true }) search = true;
   @property({ attribute: false, reflect: true }) provider?: DrsProvider;
 
@@ -279,7 +283,7 @@ export class ECCClientGa4ghDrsObjects extends LitElement {
             : ""}
 
           <ecc-utils-design-pagination-item>
-            <ecc-utils-design-pagination-link isActive>
+            <ecc-utils-design-pagination-link .isActive=${true}>
               ${this.currentPage}
             </ecc-utils-design-pagination-link>
           </ecc-utils-design-pagination-item>

@@ -114,7 +114,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
     `,
   ];
 
-  @property({ type: String, reflect: true }) baseUrl = "";
+  @property({ type: String, reflect: true, attribute: "base-url" })
+  baseUrl = "";
+
   @property({ type: String, reflect: true, attribute: "run-id" }) runId = "";
   @property({ attribute: false }) provider?: WesProvider;
   @property({ attribute: false }) ioSchema?: unknown;
