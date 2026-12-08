@@ -48,6 +48,12 @@ const RUN_FILE_MAX_BYTES = 1024 * 1024;
 /** Files named in one task's system logs that are offered at most */
 const RUN_FILES_PER_TASK = 20;
 
+/**
+ * The schema of a file reference without a media type: its viewer follows
+ * the file's extension
+ */
+const FILE_SCHEMA = { type: "string", "x-ga4gh-file": { kind: "file" } };
+
 /** HTTP(S) URLs in a line of a log */
 const URL_PATTERN = /\bhttps?:\/\/[^\s"'<>`]+/gi;
 
@@ -391,6 +397,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     this.error = null;
     this.refreshError = undefined;
     this.run = null;
+    this.outputsAsJson = false;
     this.clearLogs();
     this.resetTasks();
 
@@ -1016,6 +1023,13 @@ export class ECCClientGa4ghWesRun extends LitElement {
     }
   }
 
+  /** The allowed URI schemes: `allowedSchemes`, or the default. */
+  private schemes(): readonly string[] {
+    return Array.isArray(this.allowedSchemes)
+      ? this.allowedSchemes
+      : DEFAULT_ALLOWED_SCHEMES;
+  }
+
   /** Whether the run shown is in a final state. */
   private runEnded(): boolean {
     return !!this.run && FINAL_STATES.includes(this.run.state);
@@ -1076,9 +1090,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private runFileUrls(lines: string[]): string[] {
     const provider = this.outputProvider;
     if (typeof provider?.accepts !== "function") return [];
-    const schemes = Array.isArray(this.allowedSchemes)
-      ? this.allowedSchemes
-      : DEFAULT_ALLOWED_SCHEMES;
+    const schemes = this.schemes();
     const found = new Set<string>();
     const candidates = lines.flatMap(
       (line) => String(line).match(URL_PATTERN) ?? []
@@ -1555,7 +1567,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
       .schema=${schema as Record<string, unknown>}
       .value=${value}
       .provider=${this.outputProvider}
-      .allowedSchemes=${this.allowedSchemes ?? [...DEFAULT_ALLOWED_SCHEMES]}
+      .allowedSchemes=${[...this.schemes()]}
     ></ecc-client-ga4gh-wes-run-output>`;
   }
 
@@ -1694,7 +1706,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
                 type: "array",
                 title: "Other files",
                 description: "Files of the run that no output describes.",
-                items: { type: "string", "x-ga4gh-file": { kind: "file" } },
+                items: FILE_SCHEMA,
               },
               result.unmatchedFiles
             )
@@ -1738,17 +1750,12 @@ export class ECCClientGa4ghWesRun extends LitElement {
    * else (shown as JSON).
    */
   private fileSchemaOf(name: string, value: unknown): unknown {
-    const schemes = Array.isArray(this.allowedSchemes)
-      ? this.allowedSchemes
-      : DEFAULT_ALLOWED_SCHEMES;
+    const schemes = this.schemes();
     const isFile = (item: unknown) =>
       typeof item === "string" && checkOutputUri(item, schemes) === null;
-    // As with schemas that give no media type: the viewer follows the
-    // file's extension
-    const file = { type: "string", "x-ga4gh-file": { kind: "file" } };
-    if (isFile(value)) return { ...file, title: name };
+    if (isFile(value)) return { ...FILE_SCHEMA, title: name };
     if (Array.isArray(value) && value.length > 0 && value.every(isFile)) {
-      return { type: "array", title: name, items: file };
+      return { type: "array", title: name, items: FILE_SCHEMA };
     }
     return undefined;
   }

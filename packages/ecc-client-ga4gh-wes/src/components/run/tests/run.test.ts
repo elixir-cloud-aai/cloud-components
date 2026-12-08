@@ -1921,4 +1921,35 @@ describe("ecc-client-ga4gh-wes-run outputs without a schema", () => {
     expect(rawOutputs(el)).to.contain("counts");
     expect(el.shadowRoot?.querySelector("[data-show-json]")).to.equal(null);
   });
+
+  it("shows outputs that aren't an object as JSON", async () => {
+    const el = await render(runLog("COMPLETE", [REPORT]));
+    expect(rawOutputs(el)).to.contain(REPORT);
+    expect(shownWithSchema(el)).to.deep.equal([]);
+  });
+
+  it("passes the output provider to the outputs listed", async () => {
+    const outputProvider = runFileProvider();
+    const el = await renderRun(
+      new FakeProvider(runLog("COMPLETE", { report: REPORT })),
+      outputProvider
+    );
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+    const output = el.shadowRoot?.querySelector<ECCClientGa4ghWesRunOutput>(
+      "ecc-client-ga4gh-wes-run-output"
+    );
+    expect(output?.provider).to.equal(outputProvider);
+    expect(output?.allowedSchemes).to.deep.equal(["drs", "https"]);
+  });
+
+  it("lists the outputs of another run again after JSON was shown", async () => {
+    const provider = new FakeProvider(runLog("COMPLETE", { report: REPORT }));
+    const el = await renderRun(provider);
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+    el.shadowRoot?.querySelector<HTMLElement>("[data-show-json]")?.click();
+    await el.updateComplete;
+    expect(shownWithSchema(el)).to.deep.equal([]);
+    el.runId = "run-8";
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+  });
 });
