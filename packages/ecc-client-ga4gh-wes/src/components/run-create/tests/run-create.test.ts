@@ -347,6 +347,38 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
       expect(submitButton(el).disabled).to.equal(true);
     });
 
+    it("submits the tags entered in the form", async () => {
+      const provider = new FakeProvider(NFL_ONLY);
+      const el = await render(provider, {
+        engineProfile: conquestEngineProfile,
+      });
+      await enter(el, { reads: "drs://drs.example.org/1" });
+      const type = async (index: number, text: string) => {
+        const input = root(el).querySelectorAll("ecc-utils-design-input")[
+          index
+        ];
+        const inner = input?.shadowRoot?.querySelector(
+          "input"
+        ) as HTMLInputElement;
+        inner.value = text;
+        inner.dispatchEvent(new Event("input", { bubbles: true }));
+        await el.updateComplete;
+      };
+      const inputs = () =>
+        [...root(el).querySelectorAll("ecc-utils-design-input")].map((node) =>
+          node.getAttribute("placeholder")
+        );
+      const keyIndex = inputs().indexOf("Key");
+      expect(keyIndex).to.be.greaterThan(-1);
+      await type(keyIndex, "test");
+      await type(keyIndex + 1, "expected_to_fail");
+      const submitted = oneEvent(el, "ecc-run-submitted");
+      submitButton(el).click();
+      await submitted;
+      const [request] = provider.submitted;
+      expect(request.tags).to.deep.equal({ test: "expected_to_fail" });
+    });
+
     it("refuses duplicate tag keys", async () => {
       const provider = new FakeProvider(NFL_ONLY);
       const el = await render(provider);
