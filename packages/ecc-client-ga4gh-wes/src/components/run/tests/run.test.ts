@@ -2026,10 +2026,28 @@ describe("ecc-client-ga4gh-wes-run outputs without a schema", () => {
       { state: "EXECUTOR_ERROR" }
     );
     await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
-    expect(notice(el, "partial")?.textContent).to.contain("EXECUTOR_ERROR");
+    expect(notice(el, "partial")?.textContent?.trim()).to.equal(
+      "The run didn't complete (EXECUTOR_ERROR): these outputs may be incomplete."
+    );
     const complete = await renderOutputs({ report: REPORT });
     await waitUntil(() => shownWithSchema(complete).length === 1, "not listed");
     expect(notice(complete, "partial")).to.equal(null);
+  });
+
+  it("ignores allowed schemes that aren't text", async () => {
+    const el = await renderOutputs(
+      { report: REPORT },
+      { allowedSchemes: ["https", null] as unknown as string[] }
+    );
+    await waitUntil(() => shownWithSchema(el).length === 1, "not listed");
+  });
+
+  it("shows very long lists of files as JSON", async () => {
+    const el = await renderOutputs({
+      many: Array.from({ length: 1001 }, () => BAM),
+    });
+    expect(rawOutputs(el)).to.contain("a.bam");
+    expect(shownWithSchema(el)).to.deep.equal([]);
   });
 
   it("lists outputs only once the run has ended", async () => {

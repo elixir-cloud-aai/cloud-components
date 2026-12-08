@@ -54,6 +54,9 @@ const RUN_FILES_PER_TASK = 20;
  */
 const FILE_SCHEMA = { type: "string", "x-ga4gh-file": { kind: "file" } };
 
+/** Lists of more output URLs than this are shown as JSON, not as files */
+const MAX_LISTED_FILES = 1000;
+
 /**
  * The profile's viewer for a file URL by its extension, for outputs without
  * an IO schema: HTML reports in a sandboxed frame, CSV and TSV as tables
@@ -177,6 +180,9 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private declaredOutputs: Record<string, unknown> = {};
   @state() private normalising = false;
   @state() private outputsError?: string;
+  /** Why the output element couldn't be loaded, if it couldn't */
+  @state() private runOutputLoadError?: string;
+  private runOutputLoading?: Promise<unknown>;
   /** Whether outputs listed without an IO schema are shown as raw JSON */
   @state() private outputsAsJson = false;
 
@@ -1041,10 +1047,26 @@ export class ECCClientGa4ghWesRun extends LitElement {
     }
   }
 
+  /**
+   * Loads the output element once, as with a schema (it upgrades when
+   * defined); if that fails, the outputs are shown as JSON with a notice.
+   */
+  private loadRunOutput(): void {
+    this.runOutputLoading ??= import("../run-output/index.js").catch(
+      (err: unknown) => {
+        this.runOutputLoading = undefined;
+        this.runOutputLoadError = errorMessage(err);
+      }
+    );
+  }
+
   /** The allowed URI schemes: `allowedSchemes`, or the default. */
   private schemes(): readonly string[] {
+    // Entries that aren't text (from JavaScript) are left out
     return Array.isArray(this.allowedSchemes)
-      ? this.allowedSchemes
+      ? this.allowedSchemes.filter(
+          (scheme): scheme is string => typeof scheme === "string"
+        )
       : DEFAULT_ALLOWED_SCHEMES;
   }
 
@@ -1774,7 +1796,13 @@ export class ECCClientGa4ghWesRun extends LitElement {
     isFile: (item: unknown) => item is string
   ): unknown {
     if (isFile(value)) return { ...fileSchemaFor(value), title: name };
-    if (Array.isArray(value) && value.length > 0 && value.every(isFile)) {
+    if (
+      Array.isArray(value) &&
+      value.length > 0 &&
+      // Longer lists are shown as JSON, not checked item by item
+      value.length <= MAX_LISTED_FILES &&
+      value.every(isFile)
+    ) {
       const viewers = new Set(value.map(viewerByExtension));
       return {
         type: "array",
@@ -1832,9 +1860,17 @@ export class ECCClientGa4ghWesRun extends LitElement {
     if (!entries.some(([, , schema]) => schema !== undefined)) {
       return this.renderRawOutputs();
     }
-    // Loaded on demand, as with a schema: the element upgrades when defined
-    // eslint-disable-next-line no-void
-    void import("../run-output/index.js");
+    if (this.runOutputLoadError) {
+      return html`<div class="flex flex-col gap-3" data-outputs>
+        ${ECCClientGa4ghWesRun.renderNotice(
+          "error",
+          `The outputs can't be listed: ${this.runOutputLoadError}`,
+          true
+        )}
+        ${this.renderRawOutputs()}
+      </div>`;
+    }
+    this.loadRunOutput();
     const toggle = html`<div class="flex justify-end">
       <ecc-utils-design-button
         size="sm"
