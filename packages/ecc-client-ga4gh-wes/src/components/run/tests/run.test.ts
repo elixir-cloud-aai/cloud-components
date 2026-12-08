@@ -2147,7 +2147,9 @@ describe("ecc-client-ga4gh-wes-run whole logs", () => {
       outputProvider
     );
     await waitUntil(() => logDownload(el), "no button");
-    expect(outputProvider.accepts.calledWith(LOG_URL)).to.equal(true);
+    expect(
+      outputProvider.accepts.calledWith(LOG_URL, { runId: "run-7" } as never)
+    ).to.equal(true);
     logDownload(el)?.click();
     await waitUntil(() => clicked.length === 1, "no download");
     expect(outputProvider.getDownloadUrl.firstCall.args[0]).to.equal(LOG_URL);
