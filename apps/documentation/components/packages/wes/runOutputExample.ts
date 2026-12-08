@@ -107,5 +107,10 @@ const copyOf = (uri: string): string => {
  */
 export const exampleOutputProvider: WesOutputProvider = {
   fetchOutput: async (uri, init) => fetch(copyOf(uri), init),
-  getDownloadUrl: async (uri) => copyOf(uri),
+  // The copies never expire; the expiry shows how Copy download link
+  // reports one of a presigned URL
+  getDownloadUrl: async (uri) => ({
+    url: copyOf(uri),
+    expiresAt: new Date(Date.now() + 15 * 60 * 1000),
+  }),
 };

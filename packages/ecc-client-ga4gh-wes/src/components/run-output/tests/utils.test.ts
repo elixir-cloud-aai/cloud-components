@@ -514,13 +514,15 @@ describe("validityText", () => {
     check(59 * 1000, "valid for less than a minute");
     check(60 * MINUTE, "valid for 1 hour");
     check(179 * MINUTE, "valid for 2 hours");
+    check(47 * 60 * MINUTE, "valid for 47 hours");
   });
 
-  it("gives a date for links valid for days", () => {
-    const at = after(3 * 24 * 60 * MINUTE);
-    expect(validityText(at, now)).to.equal(
-      `valid until ${at.toLocaleString()}`
-    );
+  it("gives a date for links valid for two days or more", () => {
+    for (const at of [after(48 * 60 * MINUTE), after(3 * 24 * 60 * MINUTE)]) {
+      expect(validityText(at, now)).to.equal(
+        `valid until ${at.toLocaleString()}`
+      );
+    }
   });
 
   it("says when a link has expired", () => {
