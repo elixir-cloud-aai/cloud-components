@@ -393,10 +393,11 @@ describe("htmlSrcdoc", () => {
   // again, as the HTML spec says (the form element pointer): each nesting
   // changes the markup once more. Engines that follow the spec all do so.
   const NESTED_FORM = "<form><math><mtext></form><form><mglyph><style></math>";
+  const notice = "This HTML can't be shown safely. Download it instead.";
 
   it("removes link elements that only parsing the result again makes", () => {
     // The style's text becomes a link element when parsed again
-    const markup = `${NESTED_FORM}<link rel="preconnect" href="https://a.example/">`;
+    const markup = `${NESTED_FORM}<link rel="preconnect" href="https://a.example/"><p>x</p>`;
     const once = new DOMParser().parseFromString(markup, "text/html");
     once.querySelectorAll("link").forEach((element) => element.remove());
     const reparsed = new DOMParser().parseFromString(
@@ -413,13 +414,15 @@ describe("htmlSrcdoc", () => {
       "text/html"
     );
     expect(parsed.querySelectorAll("link").length).to.equal(0);
+    // The rest is shown, not the notice
+    expect(parsed.querySelector("p")?.textContent).to.equal("x");
+    expect(parsed.body.textContent).not.to.contain(notice);
   });
 
   const nestedForms = (count: number) =>
     `${NESTED_FORM.repeat(
       count
     )}<link rel="preconnect" href="https://a.example/"><p>x</p>`;
-  const notice = "This HTML can't be shown safely. Download it instead.";
 
   it("shows markup that stops changing within the passes", () => {
     const parsed = new DOMParser().parseFromString(
@@ -427,6 +430,7 @@ describe("htmlSrcdoc", () => {
       "text/html"
     );
     expect(parsed.querySelectorAll("link").length).to.equal(0);
+    expect(parsed.querySelector("p")?.textContent).to.equal("x");
     expect(parsed.body.textContent).not.to.contain(notice);
   });
 
