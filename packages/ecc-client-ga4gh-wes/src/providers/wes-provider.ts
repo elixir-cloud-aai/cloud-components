@@ -147,7 +147,19 @@ export interface WesProvider {
    * it, logs are fetched without credentials. For a response that isn't
    * `ok`, throw an error with its numeric `status` (e.g. `HttpError`): a
    * 404 for a run or task that hasn't ended is shown as a log that isn't
-   * available yet, not as an error.
+   * available yet, not as an error. A provider that may shorten long logs
+   * (e.g. to their last 64 KiB) returns a `LogText` that says so; a plain
+   * string is a whole log.
    */
-  getLog?(url: string): Promise<string>;
+  getLog?(url: string): Promise<string | LogText>;
+}
+
+/** A log as `WesProvider.getLog()` may return it: its text, and its extent */
+export interface LogText {
+  /** The text shown: the whole log, or its end if `truncated` */
+  text: string;
+  /** Size of the whole log in bytes, if known */
+  size?: number;
+  /** Whether `text` is only the end of the log */
+  truncated?: boolean;
 }

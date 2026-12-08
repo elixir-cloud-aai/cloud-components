@@ -42,7 +42,8 @@ export interface WesOutputProvider {
    * schema to vouch for it (optional). `ecc-client-ga4gh-wes-run` finds
    * URLs in the system logs of tasks (e.g. a file of the run on a route of
    * the service) and, without an IO schema, among the top-level values of
-   * the run's outputs; it offers to view and download through this
+   * the run's outputs, and its `stdout` and `stderr` log URLs (to download
+   * the whole log); it offers to view and download through this
    * provider only those it accepts and whose scheme is on the allow-list
    * (HTML and table files among the outputs are fetched when shown);
    * without this method it offers none. Accept only URIs that `fetchOutput()` and
