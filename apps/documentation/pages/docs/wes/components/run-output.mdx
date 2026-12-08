@@ -70,8 +70,9 @@ The preview shows the outputs of the IO Schema's demo workflow. The report tries
     const provider: WesOutputProvider = {
       fetchOutput: (uri, init) =>
         fetch(`/api/outputs?uri=${encodeURIComponent(uri)}`, init),
+      // { url, expiresAt } of a presigned URL, from your app's server
       getDownloadUrl: async (uri) =>
-        `/api/outputs?uri=${encodeURIComponent(uri)}&download=1`,
+        (await fetch(`/api/outputs/link?uri=${encodeURIComponent(uri)}`)).json(),
     };
 
     const allowedSchemes = ['drs', 'https', 's3'];
@@ -122,8 +123,9 @@ The preview shows the outputs of the IO Schema's demo workflow. The report tries
           element.provider = {
             fetchOutput: (uri, init) =>
               fetch(`/api/outputs?uri=${encodeURIComponent(uri)}`, init),
+            // { url, expiresAt } of a presigned URL, from your app's server
             getDownloadUrl: async (uri) =>
-              `/api/outputs?uri=${encodeURIComponent(uri)}&download=1`,
+              (await fetch(`/api/outputs/link?uri=${encodeURIComponent(uri)}`)).json(),
           };
         </script>
       </body>
@@ -151,7 +153,7 @@ interface DownloadLink {
 }
 ```
 
-As Copy download link says that the link opens in a browser without a login, return URLs that carry their own authorisation (for example presigned URLs), not URLs that need the app's session (the proxy URLs in the examples above work for Download, but only for the signed-in user). `getDownloadUrl()` may return the URL as a string, or as a `DownloadLink` (exported from `@elixir-cloud/wes/providers`) with its expiry, which [Copy download link](#copy) shows. Providers that return strings work unchanged.
+As Copy download link says that the link opens in a browser without a login, return URLs that carry their own authorisation (for example presigned URLs), not URLs that need the app's session. `getDownloadUrl()` may return the URL as a string, or as a `DownloadLink` (exported from `@elixir-cloud/wes/providers`) with its expiry, which [Copy download link](#copy) shows. Providers that return strings work unchanged.
 
 `accepts()` is optional and not used by this component: [`ecc-client-ga4gh-wes-run`](./run#files-in-system-logs) offers files named in the system logs of tasks only if the provider accepts them.
 

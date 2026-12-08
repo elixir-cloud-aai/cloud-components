@@ -121,8 +121,8 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   @state() private copied?: number;
   /** The entry whose copy actions are shown */
   @state() private copyMenu?: number;
-  /** The entry whose download link was copied, and how long it is valid */
-  @state() private linkCopied?: { index: number; validity: string };
+  /** The entry whose download link was copied, and when it expires */
+  @state() private linkCopied?: { index: number; expiresAt?: Date };
   /** Why a download link couldn't be copied, per entry */
   @state() private copyErrors = new Map<number, string>();
 
@@ -146,6 +146,9 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
 
   /** Cells that tables of the current output may still show */
   private cellBudget = 0;
+
+  /** Number of the latest request for a download link to copy */
+  private copyLinkRequest = 0;
 
   /** Number of the latest download request per entry */
   private downloadRequests = new Map<number, number>();
@@ -485,8 +488,14 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
    */
   private async copyLink(index: number, uri: string): Promise<void> {
     const { loads } = this;
-    // Whether the output shown is still the one of the click
-    const current = () => this.loads === loads && this.uriAt(index) === uri;
+    this.copyLinkRequest += 1;
+    const request = this.copyLinkRequest;
+    // Whether the output shown is still the one of the click, and no
+    // newer click took over
+    const current = () =>
+      this.loads === loads &&
+      this.copyLinkRequest === request &&
+      this.uriAt(index) === uri;
     const errors = new Map(this.copyErrors);
     errors.delete(index);
     this.copyErrors = errors;
@@ -507,7 +516,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       });
       await writeClipboard(url);
       if (!current()) return;
-      this.linkCopied = { index, validity: validityText(link?.expiresAt) };
+      this.linkCopied = { index, expiresAt: link?.expiresAt };
     } catch (err) {
       if (!current()) return;
       this.copyErrors = new Map(this.copyErrors).set(
@@ -752,7 +761,7 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
                     class="text-right text-xs"
                     role="status"
                     data-copy-link-status
-                    >Copied, ${linkCopied.validity}</span
+                    >Copied, ${validityText(linkCopied.expiresAt)}</span
                   >`
                 : nothing}
             </div>

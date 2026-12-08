@@ -724,6 +724,31 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       );
     });
 
+    it("keeps only the link of the latest click", async () => {
+      const releases: ((url: string) => void)[] = [];
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(
+        () =>
+          new Promise<string>((resolve) => {
+            releases.push(resolve);
+          })
+      );
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-link]")?.click();
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => releases.length === 2);
+      releases[1]("https://storage.example.org/second");
+      await waitUntil(() => q(el, "[data-copy-link-status]"));
+      releases[0]("https://storage.example.org/first");
+      await new Promise((resolve) => {
+        setTimeout(resolve, 50);
+      });
+
+      expect(copied).to.deep.equal(["https://storage.example.org/second"]);
+      expect(q(el, "[data-copy-link-error]")).to.equal(null);
+    });
+
     it("drops a link for an output that changed meanwhile", async () => {
       let release: (url: string) => void = () => undefined;
       const provider = stubProvider();

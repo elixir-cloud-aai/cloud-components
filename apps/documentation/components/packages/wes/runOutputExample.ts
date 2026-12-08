@@ -102,8 +102,8 @@ const copyOf = (uri: string): string => {
 
 /**
  * A provider that serves the copies in public/wes-outputs/. A real app
- * turns `s3://` URIs into presigned URLs or URLs of a proxy, and adds
- * credentials.
+ * turns `s3://` URIs into presigned URLs and adds credentials to the
+ * requests of `fetchOutput()`.
  */
 export const exampleOutputProvider: WesOutputProvider = {
   fetchOutput: async (uri, init) => fetch(copyOf(uri), init),

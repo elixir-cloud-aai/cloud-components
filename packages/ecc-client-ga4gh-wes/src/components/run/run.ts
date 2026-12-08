@@ -1202,7 +1202,7 @@ export class ECCClientGa4ghWesRun extends LitElement {
     return html`<div class="flex flex-col gap-2" data-run-files>
       <div class="font-medium">Files in the system logs</div>
       <p class="text-xs text-muted-foreground" data-system-logs-hint>
-        URLs in the system logs need your login and may not open in a browser on
+        URLs in the system logs may need your login and not open in a browser on
         their own: view or download those files from this list.
       </p>
       <ul class="flex flex-col gap-2">
