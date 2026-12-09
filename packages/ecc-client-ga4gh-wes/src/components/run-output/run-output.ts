@@ -528,8 +528,14 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     const button = this.copyButton(this.copyMenu as number);
     if (button && typeof IntersectionObserver === "function") {
       this.copyMenuObserver = new IntersectionObserver((records) => {
-        // The latest state counts (records may queue up while scrolling)
-        if (records[records.length - 1]?.isIntersecting === false) {
+        // The latest state counts (records may queue up while scrolling),
+        // and only that of the open menu's Copy
+        const latest = records[records.length - 1];
+        if (
+          latest?.isIntersecting === false &&
+          this.copyMenu !== undefined &&
+          latest.target === this.copyButton(this.copyMenu)
+        ) {
           const index = this.copyMenu;
           const focused = this.copyMenuElement()?.matches(":focus-within");
           this.copyMenu = undefined;
@@ -658,14 +664,15 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
 
   /** Closes the copy actions on Escape where the focus is outside them. */
   private onDocumentKeydown = (event: KeyboardEvent): void => {
-    // Unless another widget, e.g. a dialog, took the key
-    if (
-      event.key === "Escape" &&
-      !event.defaultPrevented &&
-      this.copyMenu !== undefined
-    ) {
-      this.copyMenu = undefined;
-    }
+    if (event.key !== "Escape" || this.copyMenu === undefined) return;
+    const index = this.copyMenu;
+    // Unless another widget, e.g. a dialog, took the key: decided once the
+    // event has reached all its listeners
+    setTimeout(() => {
+      if (!event.defaultPrevented && this.copyMenu === index) {
+        this.copyMenu = undefined;
+      }
+    });
   };
 
   /** Closes the copy actions and gives the focus back to Copy. */

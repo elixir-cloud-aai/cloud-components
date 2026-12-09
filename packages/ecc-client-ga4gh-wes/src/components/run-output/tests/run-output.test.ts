@@ -816,9 +816,8 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       document.body.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
       );
-      await el.updateComplete;
 
-      expect(q(el, "[data-copy-menu]") === null).to.equal(true);
+      await waitUntil(() => q(el, "[data-copy-menu]") === null);
     });
 
     it("closes the menu when the focus leaves it", async () => {
@@ -864,7 +863,24 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       });
       event.preventDefault();
       document.body.dispatchEvent(event);
-      await el.updateComplete;
+      // Also when a listener after the element's takes it
+      const later = (e: KeyboardEvent) => e.preventDefault();
+      document.addEventListener("keydown", later);
+      try {
+        document.body.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+          })
+        );
+        await new Promise((resolve) => {
+          setTimeout(resolve, 20);
+        });
+        await el.updateComplete;
+      } finally {
+        document.removeEventListener("keydown", later);
+      }
 
       expect(q(el, "[data-copy-menu]") !== null).to.equal(true);
     });
@@ -1085,6 +1101,14 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       await openMenu(el);
       q(el, "[data-copy-uri]")?.click();
       await waitUntil(() => q(el, "[data-copy-uri-status]"));
+      const uri = q(el, "[data-copy-uri]") as HTMLElement;
+      const uriStatus = q(el, "[data-copy-uri-status]") as HTMLElement;
+      expect(uriStatus.getBoundingClientRect().top).to.be.at.least(
+        uri.getBoundingClientRect().bottom
+      );
+      expect(uriStatus.previousElementSibling?.textContent).to.contain(
+        "for tools that sign in themselves"
+      );
       q(el, "[data-copy-link]")?.click();
       await waitUntil(() => q(el, "[data-copy-link-status]"));
       const link = q(el, "[data-copy-link]") as HTMLElement;
