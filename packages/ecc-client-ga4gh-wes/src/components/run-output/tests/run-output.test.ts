@@ -790,6 +790,199 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       );
     });
 
+    it("closes the menu on a click outside without moving the focus", async () => {
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      expect(q(el, "[data-copy-menu]") !== null).to.equal(true);
+      // A click inside the menu keeps it open
+      q(el, "[data-copy-menu] p")?.click();
+      await el.updateComplete;
+      expect(q(el, "[data-copy-menu]") !== null).to.equal(true);
+      document.body.click();
+      await el.updateComplete;
+
+      expect(q(el, "[data-copy-menu]") === null).to.equal(true);
+      expect(q(el, "[data-copy]")?.getAttribute("aria-expanded")).to.equal(
+        "false"
+      );
+      expect(root(el).activeElement === null).to.equal(true);
+    });
+
+    it("closes the menu on Escape with the focus outside it", async () => {
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      (document.activeElement as HTMLElement | null)?.blur();
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true })
+      );
+      await el.updateComplete;
+
+      expect(q(el, "[data-copy-menu]") === null).to.equal(true);
+    });
+
+    it("closes the menu when the focus leaves it", async () => {
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      q(el, "[data-copy-uri]")?.focus();
+      // Moving within the actions keeps them open
+      q(el, "[data-copy-link]")?.focus();
+      await el.updateComplete;
+      expect(q(el, "[data-copy-menu]") !== null).to.equal(true);
+      (downloadButtons(el)[0] as HTMLElement).focus();
+      await el.updateComplete;
+
+      expect(q(el, "[data-copy-menu]") === null).to.equal(true);
+      expect(root(el).activeElement === downloadButtons(el)[0]).to.equal(true);
+    });
+
+    it("keeps one menu open in an element", async () => {
+      const el = await render(
+        { type: "array", items: fileRef() },
+        [BAM, "s3://bucket/run/other.bam"],
+        stubProvider()
+      );
+      const buttons = root(el).querySelectorAll<HTMLElement>("[data-copy]");
+      buttons[0].click();
+      await el.updateComplete;
+      buttons[1].click();
+      await el.updateComplete;
+
+      const menus = root(el).querySelectorAll("[data-copy-menu]");
+      expect(menus.length).to.equal(1);
+      expect(menus[0].id).to.equal("copy-1");
+      expect(buttons[0].getAttribute("aria-expanded")).to.equal("false");
+    });
+
+    it("keeps one menu open across elements", async () => {
+      const container = await fixture<HTMLDivElement>(html`<div>
+        <ecc-client-ga4gh-wes-run-output
+          .schema=${fileRef()}
+          .value=${BAM}
+          .provider=${stubProvider()}
+          .allowedSchemes=${SCHEMES}
+        ></ecc-client-ga4gh-wes-run-output>
+        <ecc-client-ga4gh-wes-run-output
+          .schema=${fileRef()}
+          .value=${COUNTS}
+          .provider=${stubProvider()}
+          .allowedSchemes=${SCHEMES}
+        ></ecc-client-ga4gh-wes-run-output>
+      </div>`);
+      const [first, second] = Array.from(
+        container.querySelectorAll<ECCClientGa4ghWesRunOutput>(
+          "ecc-client-ga4gh-wes-run-output"
+        )
+      );
+      await openMenu(first);
+      await openMenu(second);
+      await first.updateComplete;
+
+      expect(q(first, "[data-copy-menu]") === null).to.equal(true);
+      expect(q(second, "[data-copy-menu]") !== null).to.equal(true);
+      // Closing the second element's menu leaves the first one closed
+      await openMenu(second);
+      expect(q(first, "[data-copy-menu]") === null).to.equal(true);
+    });
+
+    /**
+     * Renders files in a scrolling container of 120 px, `offset` px from the
+     * top of the viewport, scrolled to its end.
+     */
+    const renderScrolled = async (offset: number) => {
+      const files = Array.from(
+        { length: 8 },
+        (_, i) => `s3://bucket/run/file-${i}.bam`
+      );
+      const container = await fixture<HTMLDivElement>(html`<div
+        style="position: fixed; top: ${offset}px; left: 0; width: 600px; height: 120px; overflow: auto"
+      >
+        <ecc-client-ga4gh-wes-run-output
+          .schema=${{ type: "array", items: fileRef() }}
+          .value=${files}
+          .provider=${stubProvider()}
+          .allowedSchemes=${SCHEMES}
+        ></ecc-client-ga4gh-wes-run-output>
+      </div>`);
+      const el = container.querySelector(
+        "ecc-client-ga4gh-wes-run-output"
+      ) as ECCClientGa4ghWesRunOutput;
+      await el.updateComplete;
+      // Opens the list
+      q(el, "[data-toggle]")?.click();
+      await el.updateComplete;
+      container.scrollTop = container.scrollHeight;
+      const buttons = root(el).querySelectorAll<HTMLElement>("[data-copy]");
+      const last = buttons[buttons.length - 1];
+      last.click();
+      await el.updateComplete;
+      const menu = q(el, "[data-copy-menu]") as HTMLElement;
+      return { container, el, last, menu };
+    };
+
+    /**
+     * Whether the menu is on top near its corners (inside the rounded
+     * ones), i.e. not clipped.
+     */
+    const visible = (el: ECCClientGa4ghWesRunOutput, menu: HTMLElement) => {
+      const rect = menu.getBoundingClientRect();
+      return [
+        [rect.left + 8, rect.top + 8],
+        [rect.right - 8, rect.top + 8],
+        [rect.left + 8, rect.bottom - 8],
+        [rect.right - 8, rect.bottom - 8],
+      ].every(([x, y]) => {
+        const hit = root(el).elementFromPoint(x, y);
+        return !!hit && menu.contains(hit);
+      });
+    };
+
+    it("shows the last row's menu whole in a scrolling container", async () => {
+      const { container, el, last, menu } = await renderScrolled(0);
+      const box = container.getBoundingClientRect();
+
+      expect(menu.getBoundingClientRect().bottom).to.be.greaterThan(box.bottom);
+      expect(visible(el, menu)).to.equal(true);
+      expect(menu.dataset.side).to.equal("bottom");
+      expect(menu.getBoundingClientRect().top).to.be.at.least(
+        last.getBoundingClientRect().bottom
+      );
+    });
+
+    it("opens the menu upwards without room below", async () => {
+      const { el, last, menu } = await renderScrolled(window.innerHeight - 130);
+
+      expect(menu.dataset.side).to.equal("top");
+      expect(menu.getBoundingClientRect().bottom).to.be.at.most(
+        last.getBoundingClientRect().top
+      );
+      expect(visible(el, menu)).to.equal(true);
+    });
+
+    it("shows the copy results below the descriptions", async () => {
+      const provider = stubProvider();
+      provider.getDownloadUrl.callsFake(async () => ({
+        url: "https://storage.example.org/signed",
+        expiresAt: new Date(Date.now() + 4 * 60 * 1000 + 30000),
+      }));
+      const el = await render(fileRef(), BAM, provider);
+      await openMenu(el);
+      q(el, "[data-copy-uri]")?.click();
+      await waitUntil(() => q(el, "[data-copy-uri-status]"));
+      q(el, "[data-copy-link]")?.click();
+      await waitUntil(() => q(el, "[data-copy-link-status]"));
+      const link = q(el, "[data-copy-link]") as HTMLElement;
+      const status = q(el, "[data-copy-link-status]") as HTMLElement;
+
+      // The label keeps one line; the status starts below it
+      expect(link.getBoundingClientRect().height).to.be.below(40);
+      expect(status.getBoundingClientRect().top).to.be.at.least(
+        link.getBoundingClientRect().bottom
+      );
+      expect(status.previousElementSibling?.textContent).to.contain(
+        "Opens in a browser without a login"
+      );
+    });
+
     it("drops a link for an output that changed meanwhile", async () => {
       let release: (url: string) => void = () => undefined;
       const provider = stubProvider();

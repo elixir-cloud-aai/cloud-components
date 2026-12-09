@@ -150,6 +150,15 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   /** Number of the latest request for a download link to copy */
   private copyLinkRequest = 0;
 
+  /** The element whose copy actions are open, to keep one open at a time */
+  private static openCopyMenu?: ECCClientGa4ghWesRunOutput;
+
+  /** Frame that keeps the open copy actions next to their Copy button */
+  private copyMenuFrame?: number;
+
+  /** Where the open copy actions were placed for, to skip needless work */
+  private copyMenuAnchor?: string;
+
   /** Shows a copied link as expired when it expires */
   private expiryTimer?: ReturnType<typeof setTimeout>;
 
@@ -165,6 +174,16 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     super.disconnectedCallback();
     this.loads?.abort();
     clearTimeout(this.expiryTimer);
+    this.copyMenu = undefined;
+    this.stopCopyMenu();
+  }
+
+  protected updated(changed: PropertyValues<this>): void {
+    // A private state, which `PropertyValues<this>` doesn't name
+    if ((changed as Map<PropertyKey, unknown>).has("copyMenu")) {
+      if (this.copyMenu === undefined) this.stopCopyMenu();
+      else this.startCopyMenu();
+    }
   }
 
   connectedCallback(): void {
@@ -482,14 +501,137 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     this.copyMenu = this.copyMenu === index ? undefined : index;
   }
 
+  /**
+   * Shows the open copy actions in the top layer (so that no scrolling or
+   * overflow container clips them), next to their Copy button, and closes
+   * those of other elements.
+   */
+  private startCopyMenu(): void {
+    const other = ECCClientGa4ghWesRunOutput.openCopyMenu;
+    if (other && other !== this) other.copyMenu = undefined;
+    ECCClientGa4ghWesRunOutput.openCopyMenu = this;
+    // The Popover API isn't in the TypeScript version's DOM types yet
+    const menu = this.copyMenuElement() as
+      | (HTMLElement & { showPopover?: () => void })
+      | null;
+    // Without the Popover API, the menu is a fixed element above the page
+    if (menu?.showPopover && !menu.matches(":popover-open")) {
+      menu.showPopover();
+    }
+    this.copyMenuAnchor = undefined;
+    this.placeCopyMenu();
+    if (this.copyMenuFrame === undefined) {
+      document.addEventListener("click", this.onDocumentClick, true);
+      document.addEventListener("keydown", this.onDocumentKeydown);
+      const follow = () => {
+        this.placeCopyMenu();
+        this.copyMenuFrame = requestAnimationFrame(follow);
+      };
+      this.copyMenuFrame = requestAnimationFrame(follow);
+    }
+  }
+
+  private stopCopyMenu(): void {
+    if (ECCClientGa4ghWesRunOutput.openCopyMenu === this) {
+      ECCClientGa4ghWesRunOutput.openCopyMenu = undefined;
+    }
+    if (this.copyMenuFrame === undefined) return;
+    cancelAnimationFrame(this.copyMenuFrame);
+    this.copyMenuFrame = undefined;
+    document.removeEventListener("click", this.onDocumentClick, true);
+    document.removeEventListener("keydown", this.onDocumentKeydown);
+  }
+
+  private copyMenuElement(): HTMLElement | null {
+    return this.renderRoot.querySelector<HTMLElement>(`#copy-${this.copyMenu}`);
+  }
+
+  private copyButton(index: number): HTMLElement | null {
+    return this.renderRoot.querySelector<HTMLElement>(
+      `[data-copy][aria-controls="copy-${index}"]`
+    );
+  }
+
+  /**
+   * Places the open copy actions below their Copy button, or above it if
+   * there is more room there, within the viewport.
+   */
+  private placeCopyMenu(): void {
+    if (this.copyMenu === undefined) return;
+    const menu = this.copyMenuElement();
+    const button = this.copyButton(this.copyMenu);
+    if (!menu || !button) return;
+    const gap = 4;
+    const margin = 8;
+    const anchor = button.getBoundingClientRect();
+    // The viewport without scroll bars; in quirks mode, the root element is
+    // only as high as its content
+    const viewport =
+      document.compatMode === "CSS1Compat"
+        ? document.documentElement
+        : undefined;
+    const width = viewport?.clientWidth ?? window.innerWidth;
+    const height = viewport?.clientHeight ?? window.innerHeight;
+    // The menu's content may grow, e.g. by the result of a copy
+    const key = [
+      anchor.top,
+      anchor.right,
+      anchor.bottom,
+      width,
+      height,
+      menu.scrollHeight,
+    ].join();
+    if (key === this.copyMenuAnchor) return;
+    this.copyMenuAnchor = key;
+    menu.style.maxWidth = `${Math.max(width - 2 * margin, 0)}px`;
+    menu.style.maxHeight = "";
+    const size = menu.getBoundingClientRect();
+    const below = height - anchor.bottom - gap - margin;
+    const above = anchor.top - gap - margin;
+    let top: number;
+    if (size.height <= below || below >= above) {
+      menu.dataset.side = "bottom";
+      top = anchor.bottom + gap;
+      if (size.height > below) {
+        menu.style.maxHeight = `${Math.max(below, 0)}px`;
+      }
+    } else {
+      menu.dataset.side = "top";
+      top = Math.max(anchor.top - gap - size.height, margin);
+      if (size.height > above) menu.style.maxHeight = `${above}px`;
+    }
+    const left = Math.max(
+      Math.min(anchor.right - size.width, width - size.width - margin),
+      margin
+    );
+    menu.style.top = `${top}px`;
+    menu.style.left = `${left}px`;
+  }
+
+  /** Closes the copy actions on a click outside them and their Copy. */
+  private onDocumentClick = (event: MouseEvent): void => {
+    const index = this.copyMenu;
+    if (index === undefined) return;
+    const path = event.composedPath();
+    const inside = [this.copyMenuElement(), this.copyButton(index)].some(
+      (node) => !!node && path.includes(node)
+    );
+    if (!inside) this.copyMenu = undefined;
+  };
+
+  /** Closes the copy actions on Escape where the focus is outside them. */
+  private onDocumentKeydown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape" && this.copyMenu !== undefined) {
+      this.copyMenu = undefined;
+    }
+  };
+
   /** Closes the copy actions and gives the focus back to Copy. */
   private async closeCopyMenu(index: number): Promise<void> {
     if (this.copyMenu !== index) return;
     this.copyMenu = undefined;
     await this.updateComplete;
-    this.renderRoot
-      .querySelector<HTMLElement>(`[data-copy][aria-controls="copy-${index}"]`)
-      ?.focus();
+    this.copyButton(index)?.focus();
   }
 
   /**
@@ -717,14 +859,23 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     const error = this.copyErrors.get(index);
     const linkCopied =
       this.linkCopied?.index === index ? this.linkCopied : undefined;
-    // A disclosure: it stays open until Copy or Escape closes it, so that
-    // the result of a copy stays shown
+    // A disclosure: it stays open, with the result of a copy, until Copy,
+    // Escape, a click outside or the focus leaving it closes it
     return html`<div
-      class="relative"
       @keydown=${(event: KeyboardEvent) => {
         if (event.key === "Escape" && open) {
           event.stopPropagation();
           this.closeCopyMenu(index);
+        }
+      }}
+      @focusout=${(event: FocusEvent) => {
+        const to = event.relatedTarget;
+        if (
+          open &&
+          to instanceof Node &&
+          !(event.currentTarget as HTMLElement).contains(to)
+        ) {
+          this.copyMenu = undefined;
         }
       }}
     >
@@ -743,50 +894,52 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
       ${open
         ? html`<div
             id=${`copy-${index}`}
-            class="absolute right-0 top-full z-10 mt-1 flex w-72 flex-col gap-1 rounded-md border bg-background p-2 text-sm shadow-md"
+            popover="manual"
+            class="fixed inset-auto z-50 m-0 flex w-72 flex-col gap-1 overflow-y-auto rounded-md border bg-background p-2 text-sm text-foreground shadow-md"
             data-copy-menu
           >
-            <div class="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                class=${TEXT_BUTTON}
-                data-copy-uri
-                @click=${() => this.copy(index, entry.uri)}
-              >
-                Copy URI
-              </button>
-              ${this.copied === index
-                ? html`<span class="text-xs" role="status" data-copy-uri-status
-                    >Copied</span
-                  >`
-                : nothing}
-            </div>
+            <button
+              type="button"
+              class="${TEXT_BUTTON} self-start"
+              data-copy-uri
+              @click=${() => this.copy(index, entry.uri)}
+            >
+              Copy URI
+            </button>
             <p class="px-2 text-xs text-muted-foreground">
               As it is, for tools that sign in themselves; in a browser it may
               need your login.
             </p>
-            <div class="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                class=${TEXT_BUTTON}
-                data-copy-link
-                @click=${() => this.copyLink(index, entry.uri)}
-              >
-                Copy download link
-              </button>
-              ${linkCopied
-                ? html`<span
-                    class="text-right text-xs"
-                    role="status"
-                    data-copy-link-status
-                    >Copied, ${validityText(linkCopied.expiresAt)}</span
-                  >`
-                : nothing}
-            </div>
+            ${this.copied === index
+              ? html`<p
+                  class="px-2 text-xs font-medium"
+                  role="status"
+                  data-copy-uri-status
+                >
+                  Copied
+                </p>`
+              : nothing}
+            <button
+              type="button"
+              class="${TEXT_BUTTON} self-start"
+              data-copy-link
+              @click=${() => this.copyLink(index, entry.uri)}
+            >
+              Copy download link
+            </button>
             <p class="px-2 text-xs text-muted-foreground">
               Opens in a browser without a login: anyone who has the link can
               download the file, until it expires if it does.
             </p>
+            ${linkCopied
+              ? html`<p
+                  class="px-2 text-xs font-medium"
+                  role="status"
+                  data-copy-link-status
+                >
+                  Copied, ${validityText(linkCopied.expiresAt)}
+                </p>`
+              : nothing}
             ${error
               ? html`<p
                   class="px-2 text-xs text-destructive"
