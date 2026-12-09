@@ -528,8 +528,15 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     const button = this.copyButton(this.copyMenu as number);
     if (button && typeof IntersectionObserver === "function") {
       this.copyMenuObserver = new IntersectionObserver((records) => {
-        if (records.some((record) => !record.isIntersecting)) {
+        // The latest state counts (records may queue up while scrolling)
+        if (records[records.length - 1]?.isIntersecting === false) {
+          const index = this.copyMenu;
+          const focused = this.copyMenuElement()?.matches(":focus-within");
           this.copyMenu = undefined;
+          // The focus would fall to the page with the menu
+          if (focused && index !== undefined) {
+            this.copyButton(index)?.focus({ preventScroll: true });
+          }
         }
       });
       this.copyMenuObserver.observe(button);
@@ -899,6 +906,8 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     return html`<div
       @keydown=${(event: KeyboardEvent) => {
         if (event.key === "Escape" && open) {
+          // Taken: e.g. a modal dialog around it stays open
+          event.preventDefault();
           event.stopPropagation();
           this.closeCopyMenu(index);
         }
@@ -946,13 +955,12 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
               need your login.
             </p>
             ${this.copied === index
-              ? html`<p
-                  class="px-2 text-xs font-medium"
+              ? html`<span
+                  class="block px-2 text-xs font-medium"
                   role="status"
                   data-copy-uri-status
-                >
-                  Copied
-                </p>`
+                  >Copied</span
+                >`
               : nothing}
             <button
               type="button"
@@ -967,13 +975,12 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
               download the file, until it expires if it does.
             </p>
             ${linkCopied
-              ? html`<p
-                  class="px-2 text-xs font-medium"
+              ? html`<span
+                  class="block px-2 text-xs font-medium"
                   role="status"
                   data-copy-link-status
-                >
-                  Copied, ${validityText(linkCopied.expiresAt)}
-                </p>`
+                  >Copied, ${validityText(linkCopied.expiresAt)}</span
+                >`
               : nothing}
             ${error
               ? html`<p

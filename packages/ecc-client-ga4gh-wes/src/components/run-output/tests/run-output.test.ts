@@ -653,13 +653,13 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       const outside = sinon.spy();
       el.addEventListener("keydown", outside);
       q(el, "[data-copy-uri]")?.focus();
-      q(el, "[data-copy-menu]")?.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Escape",
-          bubbles: true,
-          composed: true,
-        })
-      );
+      const escape = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      q(el, "[data-copy-menu]")?.dispatchEvent(escape);
       await waitUntil(() => root(el).activeElement === q(el, "[data-copy]"));
 
       expect(q(el, "[data-copy-menu]")).to.equal(null);
@@ -668,6 +668,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       );
       // Escape stays with the menu (e.g. a dialog around it stays open)
       expect(outside.callCount).to.equal(0);
+      expect(escape.defaultPrevented).to.equal(true);
     });
 
     it("closes the menu with Copy and keeps the result", async () => {
@@ -872,10 +873,19 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       const removed = await render(fileRef(), BAM, stubProvider());
       await openMenu(removed);
       const remove = sinon.spy(document, "removeEventListener");
+      const removeFromWindow = sinon.spy(window, "removeEventListener");
+      const disconnect = sinon.spy(
+        IntersectionObserver.prototype,
+        "disconnect"
+      );
       removed.remove();
       expect(remove.calledWith("click")).to.equal(true);
       expect(remove.calledWith("keydown")).to.equal(true);
+      expect(removeFromWindow.calledWith("blur")).to.equal(true);
+      expect(disconnect.called).to.equal(true);
       remove.restore();
+      removeFromWindow.restore();
+      disconnect.restore();
 
       // Another element opens its menu and keeps it open
       const el = await render(fileRef(), COUNTS, stubProvider());
@@ -906,6 +916,18 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       expect(menu.getBoundingClientRect().top).to.be.at.least(
         (q(el, "[data-copy]") as HTMLElement).getBoundingClientRect().bottom
       );
+    });
+
+    it("opens the menu without IntersectionObserver", async () => {
+      sinon.stub(window, "IntersectionObserver").value(undefined);
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      const menu = q(el, "[data-copy-menu]") as HTMLElement;
+
+      expect(menu.dataset.side).to.equal("bottom");
+      document.body.click();
+      await el.updateComplete;
+      expect(q(el, "[data-copy-menu]") === null).to.equal(true);
     });
 
     it("keeps one menu open across elements", async () => {
@@ -1020,11 +1042,17 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
 
     it("closes the menu when its Copy scrolls out of view", async () => {
       const { container, el } = await renderScrolled(0);
+      q(el, "[data-copy-uri]")?.focus();
       container.scrollTop = 0;
 
       await waitUntil(() => q(el, "[data-copy-menu]") === null, undefined, {
         timeout: 2500,
       });
+      // The focus was in the menu: it goes back to Copy
+      const buttons = root(el).querySelectorAll("[data-copy]");
+      expect(root(el).activeElement === buttons[buttons.length - 1]).to.equal(
+        true
+      );
     });
 
     it("closes the menu when the focus moves into a frame", async () => {
