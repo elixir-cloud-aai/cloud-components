@@ -156,6 +156,9 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
   /** Frame that keeps the open copy actions next to their Copy button */
   private copyMenuFrame?: number;
 
+  /** Closes the open copy actions when their Copy button is hidden */
+  private copyMenuObserver?: IntersectionObserver;
+
   /** Where the open copy actions were placed for, to skip needless work */
   private copyMenuAnchor?: string;
 
@@ -520,9 +523,21 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     }
     this.copyMenuAnchor = undefined;
     this.placeCopyMenu();
+    // E.g. scrolled out of its container: the menu would point at nothing
+    this.copyMenuObserver?.disconnect();
+    const button = this.copyButton(this.copyMenu as number);
+    if (button && typeof IntersectionObserver === "function") {
+      this.copyMenuObserver = new IntersectionObserver((records) => {
+        if (records.some((record) => !record.isIntersecting)) {
+          this.copyMenu = undefined;
+        }
+      });
+      this.copyMenuObserver.observe(button);
+    }
     if (this.copyMenuFrame === undefined) {
       document.addEventListener("click", this.onDocumentClick, true);
       document.addEventListener("keydown", this.onDocumentKeydown);
+      window.addEventListener("blur", this.onWindowBlur);
       const follow = () => {
         this.placeCopyMenu();
         this.copyMenuFrame = requestAnimationFrame(follow);
@@ -535,11 +550,14 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     if (ECCClientGa4ghWesRunOutput.openCopyMenu === this) {
       ECCClientGa4ghWesRunOutput.openCopyMenu = undefined;
     }
+    this.copyMenuObserver?.disconnect();
+    this.copyMenuObserver = undefined;
     if (this.copyMenuFrame === undefined) return;
     cancelAnimationFrame(this.copyMenuFrame);
     this.copyMenuFrame = undefined;
     document.removeEventListener("click", this.onDocumentClick, true);
     document.removeEventListener("keydown", this.onDocumentKeydown);
+    window.removeEventListener("blur", this.onWindowBlur);
   }
 
   private copyMenuElement(): HTMLElement | null {
@@ -619,9 +637,26 @@ export class ECCClientGa4ghWesRunOutput extends LitElement {
     if (!inside) this.copyMenu = undefined;
   };
 
+  /**
+   * Closes the copy actions when the focus moves into a frame (e.g. an HTML
+   * preview), whose clicks and focus the page doesn't see.
+   */
+  private onWindowBlur = (): void => {
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    if (active instanceof HTMLIFrameElement) this.copyMenu = undefined;
+  };
+
   /** Closes the copy actions on Escape where the focus is outside them. */
   private onDocumentKeydown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape" && this.copyMenu !== undefined) {
+    // Unless another widget, e.g. a dialog, took the key
+    if (
+      event.key === "Escape" &&
+      !event.defaultPrevented &&
+      this.copyMenu !== undefined
+    ) {
       this.copyMenu = undefined;
     }
   };

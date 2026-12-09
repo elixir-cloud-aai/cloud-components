@@ -853,6 +853,61 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
       expect(buttons[0].getAttribute("aria-expanded")).to.equal("false");
     });
 
+    it("leaves Escape that another widget took to it", async () => {
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      const event = new KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      });
+      event.preventDefault();
+      document.body.dispatchEvent(event);
+      await el.updateComplete;
+
+      expect(q(el, "[data-copy-menu]") !== null).to.equal(true);
+    });
+
+    it("stops listening when the element is removed", async () => {
+      const removed = await render(fileRef(), BAM, stubProvider());
+      await openMenu(removed);
+      const remove = sinon.spy(document, "removeEventListener");
+      removed.remove();
+      expect(remove.calledWith("click")).to.equal(true);
+      expect(remove.calledWith("keydown")).to.equal(true);
+      remove.restore();
+
+      // Another element opens its menu and keeps it open
+      const el = await render(fileRef(), COUNTS, stubProvider());
+      await openMenu(el);
+      await removed.updateComplete;
+      expect(q(el, "[data-copy-menu]") !== null).to.equal(true);
+      // Reconnected, the removed element shows its menu closed
+      document.body.append(removed);
+      await removed.updateComplete;
+      expect(q(removed, "[data-copy-menu]") === null).to.equal(true);
+      expect(q(el, "[data-copy-menu]") !== null).to.equal(true);
+      removed.remove();
+    });
+
+    it("places the menu without the Popover API", async () => {
+      // As in browsers without the Popover API
+      // (not in the TypeScript version's DOM types yet)
+      const prototype = HTMLElement.prototype as HTMLElement & {
+        showPopover?: () => void;
+      };
+      sinon.stub(prototype, "showPopover").value(undefined);
+      const el = await render(fileRef(), BAM, stubProvider());
+      await openMenu(el);
+      const menu = q(el, "[data-copy-menu]") as HTMLElement;
+
+      expect(menu.dataset.side).to.equal("bottom");
+      expect(getComputedStyle(menu).position).to.equal("fixed");
+      expect(menu.getBoundingClientRect().top).to.be.at.least(
+        (q(el, "[data-copy]") as HTMLElement).getBoundingClientRect().bottom
+      );
+    });
+
     it("keeps one menu open across elements", async () => {
       const container = await fixture<HTMLDivElement>(html`<div>
         <ecc-client-ga4gh-wes-run-output
@@ -874,7 +929,12 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
         )
       );
       await openMenu(first);
-      await openMenu(second);
+      // Opened without a click on the page, which would close the first
+      // menu anyway
+      (
+        second as unknown as { toggleCopyMenu(index: number): void }
+      ).toggleCopyMenu(0);
+      await second.updateComplete;
       await first.updateComplete;
 
       expect(q(first, "[data-copy-menu]") === null).to.equal(true);
@@ -894,7 +954,7 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
         (_, i) => `s3://bucket/run/file-${i}.bam`
       );
       const container = await fixture<HTMLDivElement>(html`<div
-        style="position: fixed; top: ${offset}px; left: 0; width: 600px; height: 120px; overflow: auto"
+        style="position: absolute; top: ${offset}px; left: 0; width: 600px; height: 120px; overflow: auto"
       >
         <ecc-client-ga4gh-wes-run-output
           .schema=${{ type: "array", items: fileRef() }}
@@ -956,6 +1016,35 @@ describe("ecc-client-ga4gh-wes-run-output", () => {
         last.getBoundingClientRect().top
       );
       expect(visible(el, menu)).to.equal(true);
+    });
+
+    it("closes the menu when its Copy scrolls out of view", async () => {
+      const { container, el } = await renderScrolled(0);
+      container.scrollTop = 0;
+
+      await waitUntil(() => q(el, "[data-copy-menu]") === null, undefined, {
+        timeout: 2500,
+      });
+    });
+
+    it("closes the menu when the focus moves into a frame", async () => {
+      const frame = document.createElement("iframe");
+      document.body.append(frame);
+      try {
+        const el = await render(fileRef(), BAM, stubProvider());
+        await openMenu(el);
+        // Window blur without a frame focused (e.g. another app) keeps it
+        window.dispatchEvent(new Event("blur"));
+        await el.updateComplete;
+        expect(q(el, "[data-copy-menu]") !== null).to.equal(true);
+        frame.focus();
+        window.dispatchEvent(new Event("blur"));
+        await el.updateComplete;
+
+        expect(q(el, "[data-copy-menu]") === null).to.equal(true);
+      } finally {
+        frame.remove();
+      }
     });
 
     it("shows the copy results below the descriptions", async () => {
