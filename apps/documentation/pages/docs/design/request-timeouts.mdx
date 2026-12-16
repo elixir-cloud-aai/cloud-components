@@ -2,7 +2,7 @@ import { Callout } from 'nextra/components';
 
 # Request timeouts
 
-Every request of a REST provider has a deadline, so that a server that never
+Requests of the REST providers have a deadline, so that a server that never
 answers makes the component show an error instead of loading forever. When
 the deadline expires, the request rejects with a `RequestTimeoutError`.
 
@@ -22,14 +22,18 @@ All REST providers take this option, including `RestDrsProvider` and
 `RestDrsFilerProvider`. Components created with `baseUrl` use the default; to
 set another deadline, pass them a provider.
 
+`runWorkflow()` of WES has no deadline, as its duration depends on the size of
+the uploaded files.
+
 A provider that overrides `fetch()` and calls `super.fetch()` keeps the
-deadline. A custom provider that doesn't extend a REST provider must set its
-own: its methods should reject, not stay pending.
+deadline. `fetch()` takes the deadline of a single request as its third
+argument, `timeout`; a WES provider must pass it on, or `runWorkflow()` gets
+the provider's deadline. A custom provider that doesn't extend a REST provider
+must set its own: its methods should reject, not stay pending.
 
 <Callout type='warning'>
-  A timed-out request that creates something (e.g. `createTask()` of TES,
-  `runWorkflow()` of WES) may still have succeeded on the server. Don't retry
-  it automatically.
+  A timed-out request that creates something (e.g. `createTask()` of TES) may
+  still have succeeded on the server. Don't retry it automatically.
 </Callout>
 
 ## Utilities

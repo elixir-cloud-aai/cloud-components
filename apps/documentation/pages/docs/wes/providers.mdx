@@ -38,7 +38,7 @@ constructor(baseUrl: string, options?: { timeout?: number })
 
 **Parameters:**
 - `baseUrl`: The base URL of the WES API endpoint (e.g., `https://weskit.example.com/ga4gh/wes/v1`)
-- `options.timeout`: request deadline in milliseconds (default 30 s, `0` for none). See [Request timeouts](/docs/design/request-timeouts).
+- `options.timeout`: request deadline in milliseconds (default 30 s, `0` for none); `runWorkflow()` has none. See [Request timeouts](/docs/design/request-timeouts).
 
 ### Basic Usage
 
@@ -342,14 +342,14 @@ class CustomWesProvider extends RestWesProvider {
     this.apiKey = apiKey;
   }
 
-  async fetch(url, options = {}) {
+  async fetch(url, options = {}, timeout) {
     return super.fetch(url, {
       ...options,
       headers: {
         'Authorization': `Bearer ${this.apiKey}`,
         ...options.headers
       }
-    });
+    }, timeout);
   }
 }
 ```

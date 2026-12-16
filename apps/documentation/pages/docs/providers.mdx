@@ -152,7 +152,7 @@ Manage different API endpoints across environments:
 
 ### Authentication Patterns
 
-Components don't handle authentication; your app does. Every REST provider sends all of its requests through a `fetch(input, init)` method. Override it in a subclass to add headers such as `Authorization`, so you can use any auth flow (OAuth/OIDC, API keys, ...). You can also implement the provider interface yourself.
+Components don't handle authentication; your app does. Every REST provider sends all of its requests through a `fetch(input, init, timeout)` method. Override it in a subclass to add headers such as `Authorization`, so you can use any auth flow (OAuth/OIDC, API keys, ...). You can also implement the provider interface yourself.
 
 <Callout type='warning'>
   Build headers inside `fetch`, so that every request gets a current token. Don't set `Content-Type`: providers set it where needed, and file uploads (e.g. WES `runWorkflow`) need the browser to set it.
@@ -191,11 +191,11 @@ class TokenWesProvider extends RestWesProvider {
     this.getToken = getToken;
   }
 
-  async fetch(input, init = {}) {
+  async fetch(input, init = {}, timeout) {
     const headers = new Headers(init.headers);
     // Requested for every call, so refreshed tokens are used
     headers.set('Authorization', `Bearer ${await this.getToken()}`);
-    return super.fetch(input, { ...init, headers });
+    return super.fetch(input, { ...init, headers }, timeout);
   }
 }
 
@@ -212,12 +212,12 @@ const wesProvider = new TokenWesProvider(
 // Add headers to every request of any REST provider
 function withHeaders(Provider, getHeaders) {
   return class extends Provider {
-    async fetch(input, init = {}) {
+    async fetch(input, init = {}, timeout) {
       const headers = new Headers(init.headers);
       Object.entries(await getHeaders()).forEach(([name, value]) => {
         headers.set(name, value);
       });
-      return super.fetch(input, { ...init, headers });
+      return super.fetch(input, { ...init, headers }, timeout);
     }
   };
 }
@@ -285,12 +285,12 @@ import { RequestTimeoutError } from '@elixir-cloud/design/utils';
 // Retry wrapper for transient failures
 function withRetry(Provider, maxRetries = 3, delay = 1000) {
   return class extends Provider {
-    async fetch(url, options = {}) {
+    async fetch(url, options = {}, timeout) {
       let lastError;
       
       for (let i = 0; i <= maxRetries; i++) {
         try {
-          return await super.fetch(url, options);
+          return await super.fetch(url, options, timeout);
         } catch (error) {
           lastError = error;
           
@@ -329,7 +329,7 @@ Each attempt has its own [deadline](#timeouts). Don't retry a timed-out request 
 
 #### Timeouts
 
-Requests of the REST providers time out after 30 seconds with a `RequestTimeoutError`. Set another deadline with the `timeout` option (milliseconds, `0` for none):
+Requests of the REST providers time out after 30 seconds with a `RequestTimeoutError`. Set another deadline with the `timeout` option (milliseconds, `0` for none); `runWorkflow()` of WES has none:
 
 ```tsx copy
 const provider = new RestWesProvider('https://api.example.com', {
