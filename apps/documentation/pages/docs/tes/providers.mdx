@@ -39,7 +39,7 @@ constructor(baseUrl: string, options?: { timeout?: number })
 
 **Parameters:**
 
-- `baseUrl`: The base URL of the TES API endpoint (e.g., `https://protes.rahtiapp.fi/ga4gh/tes/v1`)
+- `baseUrl`: The base URL of the TES API endpoint (e.g., `https://gateway-tes.elixir-on.cloud/ga4gh/tes/v1`)
 - `options.timeout`: request deadline in milliseconds (default 30 s, `0` for none). See [Request timeouts](/docs/design/request-timeouts).
 
 ### Basic Usage
@@ -52,7 +52,7 @@ constructor(baseUrl: string, options?: { timeout?: number })
 
     function TaskApp() {
       const provider = new RestTesProvider(
-        'https://protes.rahtiapp.fi/ga4gh/tes/v1'
+        'https://gateway-tes.elixir-on.cloud/ga4gh/tes/v1'
       );
 
       return (
@@ -78,7 +78,7 @@ constructor(baseUrl: string, options?: { timeout?: number })
       <script type="module">
         import { RestTesProvider } from 'https://esm.sh/@elixir-cloud/tes@latest/providers';
 
-        const provider = new RestTesProvider('https://protes.rahtiapp.fi/ga4gh/tes/v1');
+        const provider = new RestTesProvider('https://gateway-tes.elixir-on.cloud/ga4gh/tes/v1');
         document.querySelector('ecc-client-ga4gh-tes-runs').provider = provider;
       </script>
     </body>
@@ -94,7 +94,7 @@ constructor(baseUrl: string, options?: { timeout?: number })
 
     export default function TasksPage() {
       const provider = new RestTesProvider(
-        process.env.NEXT_PUBLIC_TES_URL || 'https://protes.rahtiapp.fi/ga4gh/tes/v1'
+        process.env.NEXT_PUBLIC_TES_URL || 'https://gateway-tes.elixir-on.cloud/ga4gh/tes/v1'
       );
 
       return (
@@ -359,7 +359,7 @@ import { RestTesProvider } from '@elixir-cloud/tes/providers';
 import { ECCClientGa4ghTesRunCreate } from '@elixir-cloud/tes/react';
 
 function TaskSubmitter() {
-  const provider = new RestTesProvider('https://protes.rahtiapp.fi/ga4gh/tes/v1');
+  const provider = new RestTesProvider('https://gateway-tes.elixir-on.cloud/ga4gh/tes/v1');
 
   return (
     <ECCClientGa4ghTesRunCreate
@@ -382,7 +382,7 @@ import { RestTesProvider } from '@elixir-cloud/tes/providers';
 import { ECCClientGa4ghTesRun } from '@elixir-cloud/tes/react';
 
 function TaskMonitor({ runId }) {
-  const provider = new RestTesProvider('https://protes.rahtiapp.fi/ga4gh/tes/v1');
+  const provider = new RestTesProvider('https://gateway-tes.elixir-on.cloud/ga4gh/tes/v1');
 
   return (
     <ECCClientGa4ghTesRun
@@ -446,7 +446,7 @@ class AuthTesProvider extends RestTesProvider {
 }
 
 const provider = new AuthTesProvider(
-  'https://protes.rahtiapp.fi/ga4gh/tes/v1',
+  'https://gateway-tes.elixir-on.cloud/ga4gh/tes/v1',
   'your-access-token'
 );
 ```
@@ -483,7 +483,7 @@ async function testTesProvider(provider) {
 }
 
 // Usage
-const provider = new RestTesProvider('https://protes.rahtiapp.fi/ga4gh/tes/v1');
+const provider = new RestTesProvider('https://gateway-tes.elixir-on.cloud/ga4gh/tes/v1');
 testTesProvider(provider);
 ```
 
