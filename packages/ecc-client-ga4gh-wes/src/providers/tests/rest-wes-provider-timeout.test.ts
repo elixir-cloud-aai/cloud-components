@@ -24,6 +24,25 @@ const CALLS: [string, (p: RestWesProvider) => Promise<unknown>][] = [
   ["getRunLog", (p) => p.getRunLog("run-1")],
 ];
 
+/** Provider that also passes the deadline of each request on. */
+class ForwardingProvider extends RestWesProvider {
+  protected fetch(
+    input: RequestInfo | URL,
+    init?: RequestInit,
+    timeout?: number
+  ) {
+    return super.fetch(input, init, timeout);
+  }
+}
+
+const RUN_REQUEST = {
+  workflow_params: {},
+  workflow_type: "CWL",
+  workflow_type_version: "v1.0",
+  workflow_url: "workflow.cwl",
+  workflow_attachment: [new File(["content"], "workflow.cwl")],
+};
+
 /** A `fetch` that settles only when its signal aborts, like a silent server. */
 const neverAnswer = (_input: RequestInfo | URL, init: RequestInit = {}) =>
   new Promise<Response>((_resolve, reject) => {
@@ -92,5 +111,34 @@ describe("RestWesProvider request timeout", () => {
     await CALLS[0][1](new RestWesProvider(BASE_URL, { timeout: 0 }));
 
     expect(fetchStub.firstCall.args[1]?.signal).to.equal(undefined);
+  });
+
+  [RestWesProvider, ForwardingProvider].forEach((Provider) => {
+    it(`runWorkflow sends no deadline (${Provider.name})`, async () => {
+      fetchStub.callsFake(async () => new Response('{"run_id":"run-1"}'));
+      const provider = new Provider(BASE_URL, { timeout: 20 });
+
+      const run = await provider.runWorkflow(RUN_REQUEST);
+
+      expect(run).to.deep.equal({ run_id: "run-1" });
+      expect(fetchStub.firstCall.args[1]?.method).to.equal("POST");
+      expect(Boolean(fetchStub.firstCall.args[1]?.signal)).to.equal(false);
+    });
+  });
+
+  it("runWorkflow keeps the deadline with a two-argument fetch", async () => {
+    const provider = new TokenProvider(BASE_URL, { timeout: 20 });
+
+    const error = await rejection(() => provider.runWorkflow(RUN_REQUEST));
+
+    expect(error).to.be.instanceOf(RequestTimeoutError);
+  });
+
+  it("cancelRun keeps the deadline", async () => {
+    const provider = new RestWesProvider(BASE_URL, { timeout: 20 });
+
+    const error = await rejection(() => provider.cancelRun("run-1"));
+
+    expect(error).to.be.instanceOf(RequestTimeoutError);
   });
 });

@@ -21,13 +21,16 @@ import {
 export class RestWesProvider implements WesProvider {
   protected baseUrl: string;
 
-  /** Deadline of each request in milliseconds, `0` for none. */
+  /**
+   * Deadline of each request except `runWorkflow()` in milliseconds, `0` for
+   * none.
+   */
   public readonly timeout: number;
 
   /**
    * @param baseUrl Base URL of the WES API
-   * @param options `timeout`: deadline of each request in milliseconds
-   *   (default 30 s, `0` for none)
+   * @param options `timeout`: deadline of each request except
+   *   `runWorkflow()` in milliseconds (default 30 s, `0` for none)
    */
   constructor(baseUrl: string, options: RestProviderOptions = {}) {
     this.baseUrl = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
@@ -38,9 +41,18 @@ export class RestWesProvider implements WesProvider {
    * Sends every request of this provider, with the provider's deadline.
    * Override it in a subclass to add headers (e.g. `Authorization`) or
    * otherwise change requests; call `super.fetch()` to keep the deadline.
+   * Pass `timeout` on, as `runWorkflow()` uses it to have no deadline.
+   * @param input Resource to fetch
+   * @param init Options of the request
+   * @param timeout Deadline of this request in milliseconds, `0` for none
+   *   (default: the provider's)
    */
-  protected fetch(input: RequestInfo | URL, init?: RequestInit) {
-    return fetchWithTimeout(input, init, this.timeout);
+  protected fetch(
+    input: RequestInfo | URL,
+    init?: RequestInit,
+    timeout: number = this.timeout
+  ) {
+    return fetchWithTimeout(input, init, timeout);
   }
 
   private static async handleResponse<T>(response: Response): Promise<T> {
@@ -116,10 +128,13 @@ export class RestWesProvider implements WesProvider {
       });
     }
 
-    const response = await this.fetch(`${this.baseUrl}/runs`, {
-      method: "POST",
-      body: formData,
-    });
+    // No deadline: the upload takes as long as the attachments are large, and
+    // the server may have created the run already when a deadline expires
+    const response = await this.fetch(
+      `${this.baseUrl}/runs`,
+      { method: "POST", body: formData },
+      0
+    );
 
     return RestWesProvider.handleResponse<RunId>(response);
   }
