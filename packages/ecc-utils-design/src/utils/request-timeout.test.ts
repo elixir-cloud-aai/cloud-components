@@ -111,6 +111,17 @@ describe("fetchWithTimeout()", () => {
     expect(fetchStub.firstCall.args[1].signal).to.equal(undefined);
   });
 
+  [-1, Number.NaN, Infinity].forEach((timeout) => {
+    it(`rejects a timeout of ${timeout} without a request`, async () => {
+      const error = await rejectionOf(
+        fetchWithTimeout("https://api.example.org/things", {}, timeout)
+      );
+
+      expect(error).to.be.instanceOf(RangeError);
+      expect(fetchStub.callCount).to.equal(0);
+    });
+  });
+
   it("defaults to 30 s", async () => {
     const clock = sinon.useFakeTimers({ toFake: ["setTimeout"] });
     const request = rejectionOf(

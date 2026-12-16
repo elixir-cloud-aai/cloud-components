@@ -81,15 +81,16 @@ export function resolveRequestTimeout(
  * its own reason.
  * @param input Resource to fetch
  * @param init Options of the request
- * @param timeout Deadline in milliseconds (as by `resolveRequestTimeout()`),
- *   `0` for none
- * @returns The response, as from `fetch`
+ * @param timeout Deadline in milliseconds, `0` for none
+ * @returns The response, as from `fetch`; rejects with a `RangeError` for an
+ *   invalid timeout (see `resolveRequestTimeout()`)
  */
-export function fetchWithTimeout(
+export async function fetchWithTimeout(
   input: RequestInfo | URL,
   init: RequestInit = {},
   timeout: number = DEFAULT_REQUEST_TIMEOUT
 ): Promise<Response> {
+  resolveRequestTimeout({ timeout });
   // Typed for the DOM library of TypeScript 4.3, which the packages build
   // with: it lacks `URL` inputs, `abort(reason)` and `signal.reason`
   const request = input as RequestInfo;
