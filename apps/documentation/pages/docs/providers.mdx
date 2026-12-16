@@ -280,8 +280,6 @@ function handleProviderError(error, method, args) {
 #### Retry Logic
 
 ```tsx copy
-import { RequestTimeoutError } from '@elixir-cloud/design/utils';
-
 // Retry wrapper for transient failures
 function withRetry(Provider, maxRetries = 3, delay = 1000) {
   return class extends Provider {
@@ -299,13 +297,10 @@ function withRetry(Provider, maxRetries = 3, delay = 1000) {
             throw error;
           }
 
-          // Don't repeat a timed-out request that may have changed
-          // something: the server may have done it already
+          // Don't repeat a request that may have changed something: the
+          // server may have done it already
           const method = (options.method ?? 'GET').toUpperCase();
-          if (
-            error instanceof RequestTimeoutError &&
-            !['GET', 'HEAD'].includes(method)
-          ) {
+          if (!['GET', 'HEAD'].includes(method)) {
             throw error;
           }
           
@@ -325,7 +320,7 @@ const RetryableProvider = withRetry(RestWesProvider, 3, 1000);
 const provider = new RetryableProvider('https://api.example.com');
 ```
 
-Each attempt has its own [deadline](#timeouts). Don't retry a timed-out request that creates something: the server may already have done it.
+Each attempt has its own [deadline](#timeouts). Don't retry a failed request that creates something: the server may already have done it.
 
 #### Timeouts
 

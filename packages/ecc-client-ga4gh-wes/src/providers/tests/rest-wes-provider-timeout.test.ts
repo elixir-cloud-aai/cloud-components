@@ -9,7 +9,7 @@ import { RestWesProvider } from "../rest-wes-provider.js";
 
 const BASE_URL = "https://wes.example.org/ga4gh/wes/v1";
 
-/** Provider that adds a bearer token to every request, as in the docs. */
+/** Provider that adds a bearer token, with a two-argument `fetch()`. */
 class TokenProvider extends RestWesProvider {
   protected fetch(input: RequestInfo | URL, init: RequestInit = {}) {
     const headers = new Headers(init.headers);
