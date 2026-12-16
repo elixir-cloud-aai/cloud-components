@@ -36,9 +36,17 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
    * Sends every request of this provider, with the provider's deadline.
    * Override it in a subclass to add headers (e.g. `Authorization`) or
    * otherwise change requests; call `super.fetch()` to keep the deadline.
+   * @param input Resource to fetch
+   * @param init Options of the request
+   * @param timeout Deadline of this request in milliseconds, `0` for none
+   *   (default: the provider's)
    */
-  protected fetch(input: RequestInfo | URL, init?: RequestInit) {
-    return fetchWithTimeout(input, init, this.timeout);
+  protected fetch(
+    input: RequestInfo | URL,
+    init?: RequestInit,
+    timeout: number = this.timeout
+  ) {
+    return fetchWithTimeout(input, init, timeout);
   }
 
   // Base DRS operations (inherited from DrsProvider)

@@ -18,6 +18,13 @@ class TokenServiceRegistryProvider extends RestServiceRegistryProvider {
   }
 }
 
+/** Provider whose requests have no deadline, set per request. */
+class NoDeadlineProvider extends RestServiceRegistryProvider {
+  protected fetch(input: RequestInfo | URL, init?: RequestInit) {
+    return super.fetch(input, init, 0);
+  }
+}
+
 type Call = [
   string,
   (provider: RestServiceRegistryProvider) => Promise<unknown>,
@@ -140,5 +147,13 @@ describe("RestServiceRegistryProvider", () => {
     }).getServices();
 
     expect(fetchStub.firstCall.args[1]?.signal).to.equal(undefined);
+  });
+
+  it("takes another deadline for a single request", async () => {
+    fetchStub.callsFake(async () => new Response("{}", { status: 200 }));
+
+    await CALLS[0][1](new NoDeadlineProvider(BASE_URL, { timeout: 20 }));
+
+    expect(Boolean(fetchStub.firstCall.args[1]?.signal)).to.equal(false);
   });
 });
