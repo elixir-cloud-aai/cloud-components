@@ -1,5 +1,5 @@
 /* eslint-disable import/no-extraneous-dependencies, @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-explicit-any */
-import { expect, fixture, html, waitUntil } from "@open-wc/testing";
+import { expect, fixture, html, oneEvent, waitUntil } from "@open-wc/testing";
 import "./index.js";
 import type { ECCClientGa4ghTesRunCreate } from "./run-create.js";
 import type {
@@ -107,6 +107,53 @@ const setChecked = (
     );
 
 describe("ecc-client-ga4gh-tes-run-create", () => {
+  for (const outcome of ["success", "failure"]) {
+    it(`keeps a newer prefill after a pending ${outcome} and emits the original event`, async () => {
+      let finish!: () => void;
+      const pending = new Promise<{ id: string }>((resolve, reject) => {
+        finish = () => {
+          if (outcome === "success") resolve({ id: "first" });
+          else reject(new Error("First failed"));
+        };
+      });
+      const initial = {
+        name: "First",
+        executors: [{ image: "alpine", command: ["ls"] }],
+      };
+      const el = await create(mockProvider({ createTask: () => pending }));
+      el.task = initial;
+      await el.updateComplete;
+      const root = el.shadowRoot!;
+      const submit = root.querySelector<HTMLButtonElement>('[type="submit"]')!;
+      const event = oneEvent(
+        el,
+        outcome === "success" ? "ecc-run-submitted" : "ecc-run-create-failed"
+      );
+      let resets = 0;
+      el.addEventListener("ecc-run-create-reset", () => {
+        resets += 1;
+      });
+      submit.click();
+      el.task = { ...initial, name: "Second" };
+      await el.updateComplete;
+      expect(submit.disabled).to.equal(true);
+      finish();
+      expect((await event).detail).to.deep.equal(
+        outcome === "success"
+          ? { runId: "first", request: initial }
+          : { error: "First failed" }
+      );
+      await el.updateComplete;
+      expect(submit.disabled).to.equal(false);
+      expect(resets).to.equal(0);
+      expect(
+        root.querySelector<HTMLInputElement>('[label="Name"]')!.value
+      ).to.equal("Second");
+      expect(root.querySelector(".success-message")).to.equal(null);
+      expect(root.textContent).not.to.contain("First failed");
+    });
+  }
+
   it("submits the initial task unchanged and accepts a new task after submission", async () => {
     const task: TaskRequest = {
       name: "Example",

@@ -398,6 +398,8 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
       return;
     }
 
+    // A new prefill owns the form, but the pending request still emits its event.
+    const submittedPrefill = this.prefill;
     this.submitting = true;
     this.error = null;
     this.success = null;
@@ -406,7 +408,9 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
       const request = this.buildRequest();
       const result = await provider.createTask(request);
 
-      this.success = `Task submitted successfully! Task ID: ${result.id}`;
+      if (this.prefill === submittedPrefill) {
+        this.success = `Task submitted successfully! Task ID: ${result.id}`;
+      }
       this.dispatchEvent(
         new CustomEvent("ecc-run-submitted", {
           detail: { runId: result.id, request },
@@ -414,17 +418,21 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
           composed: true,
         })
       );
-      this.prefill = undefined;
-      this.form = emptyForm();
+      if (this.prefill === submittedPrefill) {
+        this.prefill = undefined;
+        this.form = emptyForm();
+      }
     } catch (err) {
-      this.error = err instanceof Error ? err.message : "Failed to submit task";
+      const error =
+        err instanceof Error ? err.message : "Failed to submit task";
+      if (this.prefill === submittedPrefill) this.error = error;
       console.error({
-        error: this.error,
+        error,
         breakPoint: "ECCClientGa4ghTesRunCreate.handleSubmit",
       });
       this.dispatchEvent(
         new CustomEvent("ecc-run-create-failed", {
-          detail: { error: this.error },
+          detail: { error },
           bubbles: true,
           composed: true,
         })

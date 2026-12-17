@@ -76,9 +76,11 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   @state() private error: string | null = null;
   @state() private success: string | null = null;
   @state() private attachedFiles: File[] = [];
-  @state() private tags: { key: string; value: string }[] = [
-    { key: "", value: "" },
-  ];
+  @state() private tags: {
+    key: string;
+    value: string;
+    original?: { key: string; value: string };
+  }[] = [{ key: "", value: "" }];
 
   // Form state
   @state() private formData: {
@@ -118,6 +120,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         ...Object.entries(request.tags ?? {}).map(([key, value]) => ({
           key,
           value,
+          original: { key, value },
         })),
         { key: "", value: "" },
       ];
@@ -330,6 +333,14 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     `;
   }
 
+  private normalizedTags() {
+    // Only edited or newly entered fields follow the manual form's rules.
+    return this.tags.map(({ key, value, original }) => ({
+      key: key === original?.key ? key : key.trim() || undefined,
+      value: value === original?.value ? value : value.trim() || undefined,
+    }));
+  }
+
   private validateForm(): string | null {
     if (!this.formData.workflowUrl.trim()) {
       return "Workflow URL is required";
@@ -355,12 +366,21 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       return "Workflow engine parameters must be valid JSON";
     }
 
-    // Tags validation - check for duplicate keys
-    const tagKeys = this.tags
-      .filter((tag) => tag.key.trim())
-      .map((tag) => tag.key.trim());
+    if (!this.allowFileUpload && this.attachedFiles.length) {
+      return "File uploads are disabled. Enable uploads or supply a request without attachments.";
+    }
+
+    // Supplied keys can differ only by whitespace. Check edited keys
+    // against all rows using the same trimming as the manual form.
+    const tagKeys = this.tags.map(({ key }) => key.trim());
+    const editedKeys = new Set(
+      this.tags
+        .filter(({ key, original }) => key !== original?.key)
+        .map(({ key }) => key.trim())
+    );
     const duplicateKeys = tagKeys.filter(
-      (key, index) => tagKeys.indexOf(key) !== index
+      (key, index) =>
+        key && editedKeys.has(key) && tagKeys.indexOf(key) !== index
     );
     if (duplicateKeys.length > 0) {
       return `Duplicate tag keys found: ${duplicateKeys.join(", ")}`;
@@ -381,25 +401,24 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       return;
     }
 
+    // A new prefill owns the form, but the pending request still emits its event.
+    const submittedPrefill = this.prefill;
     this.submitting = true;
     this.error = null;
     this.success = null;
 
     try {
       const tags = Object.fromEntries(
-        this.tags
-          .filter(
-            ({ key, value }) => key.trim() && (this.prefill || value.trim())
-          )
-          .map(({ key, value }) =>
-            this.prefill ? [key, value] : [key.trim(), value.trim()]
-          )
+        this.normalizedTags()
+          .filter(({ key, value }) => key !== undefined && value !== undefined)
+          .map(({ key, value }) => [key, value])
       );
       const engineParams = JSON.parse(this.formData.workflowEngineParams);
       const runRequest: RunRequest = {
-        workflow_url: this.prefill
-          ? this.formData.workflowUrl
-          : this.formData.workflowUrl.trim(),
+        workflow_url:
+          this.formData.workflowUrl === this.prefill?.workflow_url
+            ? this.formData.workflowUrl
+            : this.formData.workflowUrl.trim(),
         workflow_type: this.formData.workflowType,
         workflow_type_version: this.formData.workflowTypeVersion,
         workflow_params: JSON.parse(this.formData.workflowParams),
@@ -419,7 +438,9 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
 
       const result = await this._provider.runWorkflow(runRequest);
 
-      this.success = `Workflow submitted successfully! Run ID: ${result.run_id}`;
+      if (this.prefill === submittedPrefill) {
+        this.success = `Workflow submitted successfully! Run ID: ${result.run_id}`;
+      }
 
       // Emit success event
       this.dispatchEvent(
@@ -433,17 +454,17 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         })
       );
 
-      // Reset form
-      this.resetForm();
+      if (this.prefill === submittedPrefill) this.resetForm();
     } catch (err) {
-      this.error =
+      const error =
         err instanceof Error ? err.message : "Failed to submit workflow";
+      if (this.prefill === submittedPrefill) this.error = error;
       console.error("Failed to submit workflow:", err);
 
       // Emit error event
       this.dispatchEvent(
         new CustomEvent("ecc-run-create-failed", {
-          detail: { error: this.error },
+          detail: { error },
           bubbles: true,
           composed: true,
         })
