@@ -23,6 +23,7 @@ type Row = Record<string, string>;
 interface ExecutorForm {
   image: string;
   command: string;
+  original?: Executor;
   workdir: string;
   stdin: string;
   stdout: string;
@@ -81,6 +82,39 @@ const emptyForm = (): FormState => ({
   backendParameters: [],
 });
 
+const toRows = (record: Record<string, string> = {}): Row[] =>
+  Object.entries(record).map(([key, value]) => ({ key, value }));
+
+const taskToForm = (task: TaskRequest): FormState => {
+  const { resources } = task;
+  return {
+    name: task.name ?? "",
+    description: task.description ?? "",
+    executors: task.executors.map((ex) => ({
+      ...emptyExecutor(),
+      ...ex,
+      command: ex.command.join("\n"),
+      original: ex,
+      env: toRows(ex.env),
+      ignoreError: ex.ignore_error ?? false,
+    })),
+    inputs: (task.inputs ?? []).map(({ streamable, ...input }) => ({
+      ...input,
+      ...(streamable === undefined ? {} : { streamable: String(streamable) }),
+    })),
+    outputs: (task.outputs ?? []).map((output) => ({ ...output })),
+    volumes: (task.volumes ?? []).map((value) => ({ value })),
+    tags: toRows(task.tags),
+    cpuCores: resources?.cpu_cores?.toString() ?? "",
+    ramGb: resources?.ram_gb?.toString() ?? "",
+    diskGb: resources?.disk_gb?.toString() ?? "",
+    zones: resources?.zones?.join(", ") ?? "",
+    preemptible: resources?.preemptible ?? false,
+    backendParameters: toRows(resources?.backend_parameters),
+    backendParametersStrict: resources?.backend_parameters_strict ?? false,
+  };
+};
+
 const toRecord = (rows: Row[]): Record<string, string> =>
   Object.fromEntries(
     rows
@@ -95,6 +129,9 @@ const compact = <T extends object>(obj: T): T =>
 
 const optionalNumber = (value: string): number | undefined =>
   value.trim() ? Number(value) : undefined;
+
+const optionalFlag = (value: boolean, initial?: boolean) =>
+  value || initial !== undefined ? value : undefined;
 
 const isAbsolutePath = (path: string): boolean => path.startsWith("/");
 
@@ -116,6 +153,7 @@ const hasWildcardMarker = (path: string): boolean =>
  * @since 2.0.0
  *
  * @property {string} baseUrl - Base URL of the TES instance/gateway
+ * @property {TaskRequest} task - Initial task, copied into the editable form
  * @property {TesProvider} provider - Custom data provider (optional, overrides baseUrl)
  *
  * @fires ecc-run-submitted - Fired when a task is successfully created
@@ -144,6 +182,20 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
 
   @property({ type: String, reflect: true }) baseUrl = "";
   @property({ attribute: false }) provider?: TesProvider;
+
+  @property({ attribute: false }) task?: TaskRequest;
+
+  private prefill?: { task: TaskRequest; form: FormState };
+
+  protected willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (changed.has("task") && this.task) {
+      const task = structuredClone(this.task);
+      this.form = taskToForm(task);
+      this.prefill = { task, form: this.form };
+      this.error = null;
+      this.success = null;
+    }
+  }
 
   @state() private form: FormState = emptyForm();
   @state() private submitting = false;
@@ -190,6 +242,9 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
 
   private buildRequest(): TaskRequest {
     const { form } = this;
+    // Edits replace the form. Preserve even explicit false and empty fields
+    // when submitting the untouched task.
+    if (form === this.prefill?.form) return structuredClone(this.prefill.task);
 
     const executors: Executor[] = form.executors.map((ex) => ({
       ...compact({
@@ -198,12 +253,16 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
         stdin: ex.stdin.trim(),
         stdout: ex.stdout.trim(),
         stderr: ex.stderr.trim(),
+        ignore_error: optionalFlag(ex.ignoreError, ex.original?.ignore_error),
       }),
-      command: ex.command.split(/\r?\n/),
+      command:
+        ex.original && ex.original.command.join("\n") === ex.command
+          ? [...ex.original.command]
+          : ex.command.split(/\r?\n/),
       env: ex.env.some((e) => e.key?.trim()) ? toRecord(ex.env) : undefined,
-      ...(ex.ignoreError ? { ignore_error: true } : {}),
     })) as Executor[];
 
+    const initial = this.prefill?.task.resources;
     const resources = compact({
       cpu_cores: optionalNumber(form.cpuCores),
       ram_gb: optionalNumber(form.ramGb),
@@ -214,11 +273,14 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
             .map((z) => z.trim())
             .filter(Boolean)
         : undefined,
-      preemptible: form.preemptible || undefined,
+      preemptible: optionalFlag(form.preemptible, initial?.preemptible),
       backend_parameters: form.backendParameters.some((p) => p.key?.trim())
         ? toRecord(form.backendParameters)
         : undefined,
-      backend_parameters_strict: form.backendParametersStrict || undefined,
+      backend_parameters_strict: optionalFlag(
+        form.backendParametersStrict,
+        initial?.backend_parameters_strict
+      ),
     });
 
     const request: TaskRequest = {
@@ -231,7 +293,13 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
 
     const inputs = form.inputs
       .map(cleanRow)
-      .filter((r) => r.path || r.url || r.content) as unknown as Input[];
+      .filter((r) => r.path || r.url || r.content)
+      .map(({ streamable, ...input }) => ({
+        ...input,
+        ...(streamable === undefined
+          ? {}
+          : { streamable: streamable === "true" }),
+      })) as Input[];
     const outputs = form.outputs
       .map(cleanRow)
       .filter((r) => r.path || r.url) as unknown as Output[];
@@ -346,6 +414,7 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
           composed: true,
         })
       );
+      this.prefill = undefined;
       this.form = emptyForm();
     } catch (err) {
       this.error = err instanceof Error ? err.message : "Failed to submit task";
@@ -366,6 +435,7 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
   }
 
   private resetForm(): void {
+    this.prefill = undefined;
     this.form = emptyForm();
     this.error = null;
     this.success = null;

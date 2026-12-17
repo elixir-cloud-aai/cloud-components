@@ -26,6 +26,7 @@ import "@elixir-cloud/design/components/code/index.js";
  * @property {object} defaultParams - Default workflow parameters
  * @property {string} defaultWorkflowType - Default workflow type (CWL, WDL, etc.)
  * @property {boolean} allowFileUpload - Whether to allow file uploads for workflow attachments
+ * @property {RunRequest} runRequest - Initial request, copied into the editable form
  * @property {WesProvider} provider - Custom data provider (optional, overrides baseUrl)
  *
  * @fires ecc-run-submitted - Fired when a workflow run is successfully submitted
@@ -67,6 +68,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   @property({ type: Boolean, reflect: true }) allowFileUpload = true;
   @property({ attribute: false }) provider?: WesProvider;
 
+  @property({ attribute: false }) runRequest?: RunRequest;
+
   @state() private serviceInfo: ServiceInfo | null = null;
   @state() private loading = false;
   @state() private submitting = false;
@@ -94,21 +97,40 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
 
   private _provider: WesProvider | null = null;
 
-  protected async firstUpdated(): Promise<void> {
+  private prefill?: RunRequest;
+
+  protected willUpdate(changed: Map<PropertyKey, unknown>): void {
+    if (changed.has("runRequest") && this.runRequest) {
+      const request = this.runRequest;
+      this.prefill = { ...request };
+      this.formData = {
+        workflowUrl: request.workflow_url,
+        workflowType: request.workflow_type,
+        workflowTypeVersion: request.workflow_type_version,
+        workflowParams: JSON.stringify(request.workflow_params, null, 2),
+        workflowEngineParams: JSON.stringify(
+          request.workflow_engine_parameters ?? {},
+          null,
+          2
+        ),
+      };
+      this.tags = [
+        ...Object.entries(request.tags ?? {}).map(([key, value]) => ({
+          key,
+          value,
+        })),
+        { key: "", value: "" },
+      ];
+      this.attachedFiles = [...(request.workflow_attachment ?? [])];
+      this.error = null;
+      this.success = null;
+    }
+  }
+
+  protected firstUpdated(): void {
     if (!this.baseUrl && !this.provider) {
       this.error =
         "Please provide either a base URL for the WES API or a custom provider.";
-      return;
-    }
-
-    if (this.provider) {
-      this._provider = this.provider;
-    } else if (this.baseUrl) {
-      this._provider = new RestWesProvider(this.baseUrl);
-    }
-
-    if (this._provider) {
-      await this.loadServiceInfo();
     }
   }
 
@@ -122,6 +144,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       this._provider = this.provider;
       this.loadServiceInfo();
     }
+
+    if (this.prefill) return;
 
     if (changedProperties.has("defaultParams")) {
       this.formData = {
@@ -146,6 +170,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
 
     try {
       this.serviceInfo = await this._provider.getServiceInfo();
+      if (this.prefill) return;
+
       const workflowTypes = Object.keys(
         this.serviceInfo.workflow_type_versions
       );
@@ -360,26 +386,36 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
     this.success = null;
 
     try {
-      // Parse tags from key-value pairs to object
-      const tagsObject: Record<string, string> = {};
-      for (const tag of this.tags) {
-        if (tag.key.trim() && tag.value.trim()) {
-          tagsObject[tag.key.trim()] = tag.value.trim();
-        }
-      }
-
+      const tags = Object.fromEntries(
+        this.tags
+          .filter(
+            ({ key, value }) => key.trim() && (this.prefill || value.trim())
+          )
+          .map(({ key, value }) =>
+            this.prefill ? [key, value] : [key.trim(), value.trim()]
+          )
+      );
+      const engineParams = JSON.parse(this.formData.workflowEngineParams);
       const runRequest: RunRequest = {
-        workflow_url: this.formData.workflowUrl.trim(),
+        workflow_url: this.prefill
+          ? this.formData.workflowUrl
+          : this.formData.workflowUrl.trim(),
         workflow_type: this.formData.workflowType,
         workflow_type_version: this.formData.workflowTypeVersion,
         workflow_params: JSON.parse(this.formData.workflowParams),
-        workflow_engine_parameters: JSON.parse(
-          this.formData.workflowEngineParams
-        ),
-        tags: Object.keys(tagsObject).length > 0 ? tagsObject : undefined,
-        workflow_attachment:
-          this.attachedFiles.length > 0 ? this.attachedFiles : undefined,
       };
+      if (
+        !this.prefill ||
+        this.prefill.workflow_engine_parameters ||
+        Object.keys(engineParams).length
+      ) {
+        runRequest.workflow_engine_parameters = engineParams;
+      }
+      if (Object.keys(tags).length || this.prefill?.tags)
+        runRequest.tags = tags;
+      if (this.attachedFiles.length || this.prefill?.workflow_attachment) {
+        runRequest.workflow_attachment = this.attachedFiles;
+      }
 
       const result = await this._provider.runWorkflow(runRequest);
 
@@ -418,6 +454,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   }
 
   private resetForm(): void {
+    this.prefill = undefined;
     this.dispatchEvent(
       new CustomEvent("ecc-run-create-reset", {
         bubbles: true,
@@ -482,7 +519,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
                 <ecc-utils-design-select-value
                   placeholder=${this.loading
                     ? "Loading workflow types..."
-                    : "Select workflow type"}
+                    : (this.prefill && this.formData.workflowType) ||
+                      "Select workflow type"}
                 >
                 </ecc-utils-design-select-value>
               </ecc-utils-design-select-trigger>
@@ -511,7 +549,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
                 <ecc-utils-design-select-value
                   placeholder=${this.loading
                     ? "Loading versions..."
-                    : "Select version"}
+                    : (this.prefill && this.formData.workflowTypeVersion) ||
+                      "Select version"}
                 >
                 </ecc-utils-design-select-value>
               </ecc-utils-design-select-trigger>

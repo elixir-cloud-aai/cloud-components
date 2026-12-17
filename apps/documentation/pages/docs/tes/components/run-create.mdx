@@ -42,11 +42,28 @@ A form for submitting a task to a GA4GH Task Execution Service (TES). It support
   </Tabs.Tab>
 </Tabs>
 
+## Prefill the form
+
+Assign a `TaskRequest` object to the JavaScript property `task` before or after the first render. In React, pass the object as the `task` prop. Assigning a new object replaces the current edits and clears the previous submission message. Editing the form leaves the supplied object unchanged.
+
+```js
+const form = document.querySelector('ecc-client-ga4gh-tes-run-create');
+form.task = {
+  name: "Greeting",
+  executors: [{ image: "alpine", command: ["echo", "Hello"] }],
+  resources: { cpu_cores: 1 },
+  tags: { demo: "yes" },
+};
+```
+
+Use the creation fields of a previous task. Leave out server-generated fields such as `id`, `state` and `logs`.
+
 ## Properties
 
 | Property   | Type          | Default | Description |
 |------------|---------------|---------|-------------|
 | `baseUrl`  | `string`      | `""`    | Base URL of the TES API. |
+| `task` | `TaskRequest` | `undefined` | Initial values for the editable form. JavaScript property only. |
 | `provider` | `TesProvider` | `undefined` | Custom provider; overrides `baseUrl`. |
 
 ## Events

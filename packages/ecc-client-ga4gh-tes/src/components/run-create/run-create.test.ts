@@ -107,6 +107,64 @@ const setChecked = (
     );
 
 describe("ecc-client-ga4gh-tes-run-create", () => {
+  it("submits the initial task unchanged and accepts a new task after submission", async () => {
+    const task: TaskRequest = {
+      name: "Example",
+      executors: [
+        {
+          image: "ubuntu",
+          command: ["sh", "-c", "echo one\necho two"],
+          env: { A: "1" },
+          ignore_error: false,
+        },
+        { image: "alpine", command: ["ls"] },
+      ],
+      inputs: [{ path: "/in", content: "hello\n", streamable: true }],
+      outputs: [{ path: "/out", url: "s3://example/out" }],
+      resources: {
+        cpu_cores: 2,
+        zones: ["a", "b"],
+        preemptible: false,
+        backend_parameters: { queue: "test" },
+      },
+      tags: { example: "yes" },
+      volumes: ["/data"],
+    };
+    const received: TaskRequest[] = [];
+    const provider = mockProvider({
+      createTask: async (request) => {
+        received.push(request);
+        return { id: "created" };
+      },
+    });
+    const el = await fixture<ECCClientGa4ghTesRunCreate>(
+      html`<ecc-client-ga4gh-tes-run-create
+        .provider=${provider}
+        .task=${task}
+      ></ecc-client-ga4gh-tes-run-create>`
+    );
+    const name =
+      el.shadowRoot!.querySelector<HTMLInputElement>('[label="Name"]')!;
+    expect(name.value).to.equal(task.name);
+    expect(
+      el.shadowRoot!.querySelector<HTMLInputElement>('[label="CPU cores"]')!
+        .value
+    ).to.equal("2");
+    expect(el.shadowRoot!.querySelectorAll("section")).to.have.length(2);
+    buttonByText(el, "Submit Task").click();
+    await waitUntil(() => !!el.shadowRoot!.querySelector(".success-message"));
+    expect(received[0]).to.deep.equal(task);
+
+    el.task = { ...task, name: "Another task" };
+    await el.updateComplete;
+    expect(el.shadowRoot!.querySelector(".success-message")).to.equal(null);
+    expect(name.value).to.equal("Another task");
+    await typeInto(name, "Edited");
+    buttonByText(el, "Submit Task").click();
+    expect(el.task.name).to.equal("Another task");
+    expect(plain(received[1])).to.deep.equal({ ...task, name: "Edited" });
+  });
+
   it("shows an error without baseUrl or provider", async () => {
     const el = await fixture<ECCClientGa4ghTesRunCreate>(
       html`<ecc-client-ga4gh-tes-run-create></ecc-client-ga4gh-tes-run-create>`
