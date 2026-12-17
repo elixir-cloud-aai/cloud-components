@@ -212,6 +212,44 @@ describe("ecc-client-ga4gh-tes-run-create", () => {
     expect(plain(received[1])).to.deep.equal({ ...task, name: "Edited" });
   });
 
+  it("preserves distinct prefilled map keys after editing the task name", async () => {
+    const el = await create(mockProvider());
+    const task = {
+      executors: [
+        { image: "alpine", command: ["ls"], env: { " A ": "one", A: "two" } },
+      ],
+      tags: { " team ": "first", team: "second", "": "empty" },
+      resources: { backend_parameters: { " ": "blank" } },
+    };
+    el.task = task;
+    await el.updateComplete;
+    await typeInto(el.shadowRoot!.querySelector('[label="Name"]')!, "Edited");
+    const submitted = oneEvent(el, "ecc-run-submitted");
+    buttonByText(el, "Submit Task").click();
+    expect((await submitted).detail.request).to.deep.equal({
+      ...task,
+      name: "Edited",
+    });
+  });
+
+  it("trims edited keys while preserving keys on value-only edits", async () => {
+    const el = await create(mockProvider());
+    el.task = {
+      executors: [{ image: "alpine", command: ["ls"] }],
+      tags: { " keep ": "old", rename: "value" },
+    };
+    await el.updateComplete;
+    const inputs = inputsIn(sectionOf(el, "Tags"));
+    await typeInto(inputs[1], "new");
+    await typeInto(inputs[2], " renamed ");
+    const submitted = oneEvent(el, "ecc-run-submitted");
+    buttonByText(el, "Submit Task").click();
+    expect((await submitted).detail.request.tags).to.deep.equal({
+      " keep ": "new",
+      renamed: "value",
+    });
+  });
+
   it("shows an error without baseUrl or provider", async () => {
     const el = await fixture<ECCClientGa4ghTesRunCreate>(
       html`<ecc-client-ga4gh-tes-run-create></ecc-client-ga4gh-tes-run-create>`

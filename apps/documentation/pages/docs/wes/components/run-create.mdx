@@ -73,7 +73,9 @@ This example shows the basic form for creating a new workflow run.
 
 ## Prefill the form
 
-Assign a `RunRequest` object to the JavaScript property `runRequest` before or after the first render. In React, pass the object as the `runRequest` prop. Assigning a new object replaces the current edits and clears the previous submission message. Editing the form leaves the supplied object unchanged.
+Assign a `RunRequest` object to the JavaScript property `runRequest` before or after the first render. Assigning a new object replaces the current edits and clears the previous submission message. Editing the form leaves the supplied object unchanged.
+
+In React, pass `runRequest` to the `ECCClientGa4ghWesRunCreate` wrapper from `@elixir-cloud/wes/react` shown above. If you use the raw custom element in React 18, assign `ref.current.runRequest` in an effect after mount.
 
 ```js
 const form = document.querySelector('ecc-client-ga4gh-wes-run-create');

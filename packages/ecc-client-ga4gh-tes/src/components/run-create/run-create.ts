@@ -83,7 +83,11 @@ const emptyForm = (): FormState => ({
 });
 
 const toRows = (record: Record<string, string> = {}): Row[] =>
-  Object.entries(record).map(([key, value]) => ({ key, value }));
+  Object.entries(record).map(([key, value]) => ({
+    key,
+    value,
+    originalKey: key,
+  }));
 
 const taskToForm = (task: TaskRequest): FormState => {
   const { resources } = task;
@@ -115,12 +119,15 @@ const taskToForm = (task: TaskRequest): FormState => {
   };
 };
 
-const toRecord = (rows: Row[]): Record<string, string> =>
-  Object.fromEntries(
-    rows
-      .filter((row) => row.key?.trim())
-      .map((row) => [row.key.trim(), row.value ?? ""])
-  );
+const toRecord = (rows: Row[]): Record<string, string> | undefined => {
+  const entries: [string, string][] = [];
+  for (const { key, originalKey, value } of rows) {
+    // Only normalize new or edited keys. Supplied keys may differ by whitespace.
+    const name = key === originalKey ? key : key?.trim() || undefined;
+    if (name !== undefined) entries.push([name, value ?? ""]);
+  }
+  return entries.length ? Object.fromEntries(entries) : undefined;
+};
 
 const compact = <T extends object>(obj: T): T =>
   Object.fromEntries(
@@ -259,7 +266,7 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
         ex.original && ex.original.command.join("\n") === ex.command
           ? [...ex.original.command]
           : ex.command.split(/\r?\n/),
-      env: ex.env.some((e) => e.key?.trim()) ? toRecord(ex.env) : undefined,
+      env: toRecord(ex.env),
     })) as Executor[];
 
     const initial = this.prefill?.task.resources;
@@ -274,9 +281,7 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
             .filter(Boolean)
         : undefined,
       preemptible: optionalFlag(form.preemptible, initial?.preemptible),
-      backend_parameters: form.backendParameters.some((p) => p.key?.trim())
-        ? toRecord(form.backendParameters)
-        : undefined,
+      backend_parameters: toRecord(form.backendParameters),
       backend_parameters_strict: optionalFlag(
         form.backendParametersStrict,
         initial?.backend_parameters_strict
@@ -309,9 +314,8 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
     if (outputs.length) request.outputs = outputs;
     if (volumes.length) request.volumes = volumes;
     if (Object.keys(resources).length) request.resources = resources;
-    if (form.tags.some((t) => t.key?.trim())) {
-      request.tags = toRecord(form.tags);
-    }
+    const tags = toRecord(form.tags);
+    if (tags) request.tags = tags;
 
     return request;
   }

@@ -98,6 +98,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   };
 
   private _provider: WesProvider | null = null;
+  private serviceInfoLoad = 0;
 
   private prefill?: RunRequest;
 
@@ -138,13 +139,13 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   }
 
   protected updated(changedProperties: Map<PropertyKey, unknown>): void {
-    if (changedProperties.has("baseUrl") && this.baseUrl && !this.provider) {
-      this._provider = new RestWesProvider(this.baseUrl);
-      this.loadServiceInfo();
-    }
-
-    if (changedProperties.has("provider") && this.provider) {
-      this._provider = this.provider;
+    if (
+      changedProperties.has("provider") ||
+      (changedProperties.has("baseUrl") && !this.provider)
+    ) {
+      this._provider =
+        this.provider ??
+        (this.baseUrl ? new RestWesProvider(this.baseUrl) : null);
       this.loadServiceInfo();
     }
 
@@ -166,13 +167,22 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   }
 
   private async loadServiceInfo(): Promise<void> {
-    if (!this._provider) return;
+    this.serviceInfoLoad += 1;
+    const { serviceInfoLoad, prefill } = this;
+    this.serviceInfo = null;
+    if (!this._provider) {
+      this.loading = false;
+      return;
+    }
 
     this.loading = true;
     this.error = null;
 
     try {
-      this.serviceInfo = await this._provider.getServiceInfo();
+      const info = await this._provider.getServiceInfo();
+      if (serviceInfoLoad !== this.serviceInfoLoad) return;
+      // The current provider's options still apply to a newly prefilled form.
+      this.serviceInfo = info;
       if (this.prefill) return;
 
       const workflowTypes = Object.keys(
@@ -205,11 +215,13 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         }
       }
     } catch (err) {
+      if (serviceInfoLoad !== this.serviceInfoLoad || prefill !== this.prefill)
+        return;
       this.error =
         err instanceof Error ? err.message : "Failed to load service info";
       console.error("Failed to load service info:", err);
     } finally {
-      this.loading = false;
+      if (serviceInfoLoad === this.serviceInfoLoad) this.loading = false;
     }
   }
 

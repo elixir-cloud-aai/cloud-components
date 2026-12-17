@@ -44,7 +44,9 @@ A form for submitting a task to a GA4GH Task Execution Service (TES). It support
 
 ## Prefill the form
 
-Assign a `TaskRequest` object to the JavaScript property `task` before or after the first render. In React, pass the object as the `task` prop. Assigning a new object replaces the current edits and clears the previous submission message. Editing the form leaves the supplied object unchanged.
+Assign a `TaskRequest` object to the JavaScript property `task` before or after the first render. Assigning a new object replaces the current edits and clears the previous submission message. Editing the form leaves the supplied object unchanged.
+
+In React, pass `task` to the `ECCClientGa4ghTesRunCreate` wrapper from `@elixir-cloud/tes/react` shown above. If you use the raw custom element in React 18, assign `ref.current.task` in an effect after mount.
 
 ```js
 const form = document.querySelector('ecc-client-ga4gh-tes-run-create');

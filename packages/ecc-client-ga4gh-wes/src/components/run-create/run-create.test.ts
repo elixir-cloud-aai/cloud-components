@@ -1,6 +1,14 @@
 /* eslint-disable import/no-extraneous-dependencies, @typescript-eslint/no-non-null-assertion */
-import { expect, fixture, html, oneEvent, waitUntil } from "@open-wc/testing";
+import {
+  expect,
+  fixture,
+  html,
+  nextFrame,
+  oneEvent,
+  waitUntil,
+} from "@open-wc/testing";
 import "./index.js";
+import { RestWesProvider } from "../../providers/rest-wes-provider.js";
 import type { ECCClientGa4ghWesRunCreate } from "./run-create.js";
 import type { RunRequest, ServiceInfo } from "../../providers/wes-provider.js";
 
@@ -19,6 +27,25 @@ const serviceInfo: ServiceInfo = {
   default_workflow_engine_parameters: [],
   system_state_counts: {},
 };
+
+const pendingService = () => {
+  let resolveInfo!: (info: ServiceInfo) => void;
+  let rejectInfo!: (error: Error) => void;
+  const info = new Promise<ServiceInfo>((resolve, reject) => {
+    resolveInfo = resolve;
+    rejectInfo = reject;
+  });
+  const provider = new RestWesProvider("");
+  provider.getServiceInfo = () => info;
+  return { provider, resolve: resolveInfo, reject: rejectInfo };
+};
+
+const withService = (provider: RestWesProvider) =>
+  fixture<ECCClientGa4ghWesRunCreate>(
+    html`<ecc-client-ga4gh-wes-run-create
+      .provider=${provider}
+    ></ecc-client-ga4gh-wes-run-create>`
+  );
 
 const setup = async (
   runWorkflow: (input: RunRequest) => Promise<{ run_id: string }>,
@@ -45,6 +72,63 @@ const setup = async (
 };
 
 describe("ecc-client-ga4gh-wes-run-create", () => {
+  it("ignores a service error after a newer prefill and finishes loading", async () => {
+    const service = pendingService();
+    const el = await withService(service.provider);
+    el.runRequest = request;
+    await el.updateComplete;
+    service.reject(new Error("stale error"));
+    const root = el.shadowRoot!;
+    await waitUntil(
+      () => !root.querySelector<HTMLButtonElement>('[type="submit"]')!.disabled
+    );
+    expect(root.textContent).not.to.contain("stale error");
+    expect(
+      root.querySelector<HTMLInputElement>("#workflow-version")!.value
+    ).to.equal("1.1");
+  });
+
+  it("keeps the latest provider's options and defaults after an older success", async () => {
+    const old = pendingService();
+    const current = pendingService();
+    const el = await withService(old.provider);
+    el.provider = current.provider;
+    await el.updateComplete;
+    current.resolve(serviceInfo);
+    const root = el.shadowRoot!;
+    const type = root.querySelector<HTMLSelectElement>("#workflow-type")!;
+    await waitUntil(() => !type.disabled);
+    old.resolve({
+      ...serviceInfo,
+      workflow_type_versions: { CWL: { workflow_type_version: ["v1.2"] } },
+    });
+    await nextFrame();
+    expect(type.value).to.equal("WDL");
+    expect(type.textContent).to.contain("WDL");
+    expect(
+      root.querySelector<HTMLInputElement>("#workflow-version")!.value
+    ).to.equal("1.0");
+  });
+
+  it("only lets the latest provider report errors and end loading", async () => {
+    const old = pendingService();
+    const current = pendingService();
+    const el = await withService(old.provider);
+    el.provider = current.provider;
+    await el.updateComplete;
+    old.reject(new Error("stale error"));
+    await nextFrame();
+    const root = el.shadowRoot!;
+    const type = root.querySelector<HTMLSelectElement>("#workflow-type")!;
+    expect(root.textContent).not.to.contain("stale error");
+    expect(type.disabled).to.equal(true);
+    current.reject(new Error("current error"));
+    await waitUntil(() => !type.disabled);
+    expect(root.querySelector(".error-message")!.textContent).to.contain(
+      "current error"
+    );
+  });
+
   for (const outcome of ["success", "failure"]) {
     it(`keeps a newer prefill after a pending ${outcome} and emits the original event`, async () => {
       let finish!: () => void;
