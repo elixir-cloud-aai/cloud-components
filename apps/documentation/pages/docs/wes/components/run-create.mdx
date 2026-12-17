@@ -71,10 +71,32 @@ This example shows the basic form for creating a new workflow run.
   </Tabs.Tab>
 </Tabs>
 
+## Prefill the form
+
+Assign a `RunRequest` object to the JavaScript property `runRequest` before or after the first render. Assigning a new object replaces the current edits and clears the previous submission message. Editing the form leaves the supplied object unchanged.
+
+In React, pass `runRequest` to the `ECCClientGa4ghWesRunCreate` wrapper from `@elixir-cloud/wes/react` shown above. If you use the raw custom element in React 18, assign `ref.current.runRequest` in an effect after mount.
+
+```js
+const form = document.querySelector('ecc-client-ga4gh-wes-run-create');
+form.runRequest = {
+  workflow_url: "https://example.org/demo.wdl",
+  workflow_type: "WDL",
+  workflow_type_version: "1.1",
+  workflow_params: { greeting: "Hello" },
+  workflow_engine_parameters: { queue: "short" },
+  tags: { demo: "yes" },
+};
+```
+
+The request takes precedence over `defaultParams`, `defaultWorkflowType` and the version suggested by the service, even if service information arrives later. Use `workflow_attachment` for a list of `File` objects. Omitting it clears previous attachments.
+
 ## Properties
 
 | Property   | Type                      | Default | Description                                                                    |
 |------------|---------------------------|---------|--------------------------------------------------------------------------------|
+| `allowFileUpload` | `boolean` | `true` | When disabled, hides the file picker and blocks submission if attachments are present. Files are retained until you enable uploads or replace or reset the request. |
+| `runRequest` | `RunRequest` | `undefined` | Initial values for the editable form. JavaScript property only. |
 | `provider` | `WesProvider` | `null`  | Data provider for submitting the run (see [Providers](/docs/wes/providers))  |
 
 ## Events

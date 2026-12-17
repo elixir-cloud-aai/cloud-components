@@ -1,5 +1,5 @@
 /* eslint-disable import/no-extraneous-dependencies, @typescript-eslint/no-non-null-assertion, @typescript-eslint/no-explicit-any */
-import { expect, fixture, html, waitUntil } from "@open-wc/testing";
+import { expect, fixture, html, oneEvent, waitUntil } from "@open-wc/testing";
 import "./index.js";
 import type { ECCClientGa4ghTesRunCreate } from "./run-create.js";
 import type {
@@ -107,6 +107,149 @@ const setChecked = (
     );
 
 describe("ecc-client-ga4gh-tes-run-create", () => {
+  for (const outcome of ["success", "failure"]) {
+    it(`keeps a newer prefill after a pending ${outcome} and emits the original event`, async () => {
+      let finish!: () => void;
+      const pending = new Promise<{ id: string }>((resolve, reject) => {
+        finish = () => {
+          if (outcome === "success") resolve({ id: "first" });
+          else reject(new Error("First failed"));
+        };
+      });
+      const initial = {
+        name: "First",
+        executors: [{ image: "alpine", command: ["ls"] }],
+      };
+      const el = await create(mockProvider({ createTask: () => pending }));
+      el.task = initial;
+      await el.updateComplete;
+      const root = el.shadowRoot!;
+      const submit = root.querySelector<HTMLButtonElement>('[type="submit"]')!;
+      const event = oneEvent(
+        el,
+        outcome === "success" ? "ecc-run-submitted" : "ecc-run-create-failed"
+      );
+      let resets = 0;
+      el.addEventListener("ecc-run-create-reset", () => {
+        resets += 1;
+      });
+      submit.click();
+      el.task = { ...initial, name: "Second" };
+      await el.updateComplete;
+      expect(submit.disabled).to.equal(true);
+      finish();
+      expect((await event).detail).to.deep.equal(
+        outcome === "success"
+          ? { runId: "first", request: initial }
+          : { error: "First failed" }
+      );
+      await el.updateComplete;
+      expect(submit.disabled).to.equal(false);
+      expect(resets).to.equal(0);
+      expect(
+        root.querySelector<HTMLInputElement>('[label="Name"]')!.value
+      ).to.equal("Second");
+      expect(root.querySelector(".success-message")).to.equal(null);
+      expect(root.textContent).not.to.contain("First failed");
+    });
+  }
+
+  it("submits the initial task unchanged and accepts a new task after submission", async () => {
+    const task: TaskRequest = {
+      name: "Example",
+      executors: [
+        {
+          image: "ubuntu",
+          command: ["sh", "-c", "echo one\necho two"],
+          env: { A: "1" },
+          ignore_error: false,
+        },
+        { image: "alpine", command: ["ls"] },
+      ],
+      inputs: [{ path: "/in", content: "hello\n", streamable: true }],
+      outputs: [{ path: "/out", url: "s3://example/out" }],
+      resources: {
+        cpu_cores: 2,
+        zones: ["a", "b"],
+        preemptible: false,
+        backend_parameters: { queue: "test" },
+      },
+      tags: { example: "yes" },
+      volumes: ["/data"],
+    };
+    const received: TaskRequest[] = [];
+    const provider = mockProvider({
+      createTask: async (request) => {
+        received.push(request);
+        return { id: "created" };
+      },
+    });
+    const el = await fixture<ECCClientGa4ghTesRunCreate>(
+      html`<ecc-client-ga4gh-tes-run-create
+        .provider=${provider}
+        .task=${task}
+      ></ecc-client-ga4gh-tes-run-create>`
+    );
+    const name =
+      el.shadowRoot!.querySelector<HTMLInputElement>('[label="Name"]')!;
+    expect(name.value).to.equal(task.name);
+    expect(
+      el.shadowRoot!.querySelector<HTMLInputElement>('[label="CPU cores"]')!
+        .value
+    ).to.equal("2");
+    expect(el.shadowRoot!.querySelectorAll("section")).to.have.length(2);
+    buttonByText(el, "Submit Task").click();
+    await waitUntil(() => !!el.shadowRoot!.querySelector(".success-message"));
+    expect(received[0]).to.deep.equal(task);
+
+    el.task = { ...task, name: "Another task" };
+    await el.updateComplete;
+    expect(el.shadowRoot!.querySelector(".success-message")).to.equal(null);
+    expect(name.value).to.equal("Another task");
+    await typeInto(name, "Edited");
+    buttonByText(el, "Submit Task").click();
+    expect(el.task.name).to.equal("Another task");
+    expect(plain(received[1])).to.deep.equal({ ...task, name: "Edited" });
+  });
+
+  it("preserves distinct prefilled map keys after editing the task name", async () => {
+    const el = await create(mockProvider());
+    const task = {
+      executors: [
+        { image: "alpine", command: ["ls"], env: { " A ": "one", A: "two" } },
+      ],
+      tags: { " team ": "first", team: "second", "": "empty" },
+      resources: { backend_parameters: { " ": "blank" } },
+    };
+    el.task = task;
+    await el.updateComplete;
+    await typeInto(el.shadowRoot!.querySelector('[label="Name"]')!, "Edited");
+    const submitted = oneEvent(el, "ecc-run-submitted");
+    buttonByText(el, "Submit Task").click();
+    expect((await submitted).detail.request).to.deep.equal({
+      ...task,
+      name: "Edited",
+    });
+  });
+
+  it("trims edited keys while preserving keys on value-only edits", async () => {
+    const el = await create(mockProvider());
+    el.task = {
+      executors: [{ image: "alpine", command: ["ls"] }],
+      tags: { " keep ": "old", rename: "value" },
+    };
+    await el.updateComplete;
+    const inputs = inputsIn(sectionOf(el, "Tags"));
+    await typeInto(inputs[1], "new");
+    await typeInto(inputs[2], " renamed ");
+    const submitted = oneEvent(el, "ecc-run-submitted");
+    buttonByText(el, "Submit Task").click();
+    expect((await submitted).detail.request.tags).to.deep.equal({
+      " keep ": "new",
+      renamed: "value",
+    });
+  });
+
   it("shows an error without baseUrl or provider", async () => {
     const el = await fixture<ECCClientGa4ghTesRunCreate>(
       html`<ecc-client-ga4gh-tes-run-create></ecc-client-ga4gh-tes-run-create>`
