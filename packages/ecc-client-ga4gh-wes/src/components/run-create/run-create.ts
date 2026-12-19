@@ -107,10 +107,10 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       const request = this.runRequest;
       this.prefill = { ...request };
       this.formData = {
-        workflowUrl: request.workflow_url,
-        workflowType: request.workflow_type,
-        workflowTypeVersion: request.workflow_type_version,
-        workflowParams: JSON.stringify(request.workflow_params, null, 2),
+        workflowUrl: request.workflow_url ?? "",
+        workflowType: request.workflow_type ?? "",
+        workflowTypeVersion: request.workflow_type_version ?? "",
+        workflowParams: JSON.stringify(request.workflow_params ?? {}, null, 2),
         workflowEngineParams: JSON.stringify(
           request.workflow_engine_parameters ?? {},
           null,

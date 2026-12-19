@@ -48,6 +48,8 @@ Assign a `TaskRequest` object to the JavaScript property `task` before or after 
 
 In React, pass `task` to the `ECCClientGa4ghTesRunCreate` wrapper from `@elixir-cloud/tes/react` shown above. If you use the raw custom element in React 18, assign `ref.current.task` in an effect after mount.
 
+In React, keep `task` stable with a constant, `useMemo`, or state because an inline object creates a new reference on every render and overwrites user edits. Assigning the same object again has no effect, so pass a copy (`form.task = { ...example }`) to reapply it after submission or reset.
+
 ```js
 const form = document.querySelector('ecc-client-ga4gh-tes-run-create');
 form.task = {

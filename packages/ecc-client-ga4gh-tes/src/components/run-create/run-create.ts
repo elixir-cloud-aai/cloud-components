@@ -82,6 +82,27 @@ const emptyForm = (): FormState => ({
   backendParameters: [],
 });
 
+// Servers may return null for unset fields. Normalize the copy used by
+// both the editable form and an unchanged submission.
+const copyTask = (source: TaskRequest): TaskRequest => {
+  const task = structuredClone(source);
+  const fields = [
+    task,
+    task.resources,
+    ...(task.executors ?? []),
+    ...(task.inputs ?? []),
+    ...(task.outputs ?? []),
+  ];
+  for (const record of fields) {
+    if (record) {
+      for (const [key, value] of Object.entries(record)) {
+        if (value === null) Reflect.deleteProperty(record, key);
+      }
+    }
+  }
+  return task;
+};
+
 const toRows = (record: Record<string, string> = {}): Row[] =>
   Object.entries(record).map(([key, value]) => ({
     key,
@@ -94,10 +115,10 @@ const taskToForm = (task: TaskRequest): FormState => {
   return {
     name: task.name ?? "",
     description: task.description ?? "",
-    executors: task.executors.map((ex) => ({
+    executors: (task.executors ?? []).map((ex) => ({
       ...emptyExecutor(),
       ...ex,
-      command: ex.command.join("\n"),
+      command: (ex.command ?? []).join("\n"),
       original: ex,
       env: toRows(ex.env),
       ignoreError: ex.ignore_error ?? false,
@@ -196,7 +217,7 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
 
   protected willUpdate(changed: Map<PropertyKey, unknown>): void {
     if (changed.has("task") && this.task) {
-      const task = structuredClone(this.task);
+      const task = copyTask(this.task);
       this.form = taskToForm(task);
       this.prefill = { task, form: this.form };
       this.error = null;
@@ -263,7 +284,7 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
         ignore_error: optionalFlag(ex.ignoreError, ex.original?.ignore_error),
       }),
       command:
-        ex.original && ex.original.command.join("\n") === ex.command
+        ex.original && ex.original.command?.join("\n") === ex.command
           ? [...ex.original.command]
           : ex.command.split(/\r?\n/),
       env: toRecord(ex.env),

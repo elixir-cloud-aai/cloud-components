@@ -154,6 +154,40 @@ describe("ecc-client-ga4gh-tes-run-create", () => {
     });
   }
 
+  it("treats null task fields as omitted without changing the server response", async () => {
+    const base = { image: "ubuntu", command: ["ls"] };
+    const task = {
+      executors: [
+        {
+          ...base,
+          env: null,
+          workdir: null,
+          stdin: null,
+          stdout: null,
+          stderr: null,
+        },
+      ],
+      tags: null,
+      resources: { cpu_cores: 2, backend_parameters: null },
+    };
+    const received: TaskRequest[] = [];
+    const el = await create(
+      mockProvider({
+        createTask: async (input) => {
+          received.push(input);
+          return { id: "created" };
+        },
+      })
+    );
+    el.task = task as unknown as TaskRequest;
+    await el.updateComplete;
+    buttonByText(el, "Submit Task").click();
+    expect(received).to.deep.equal([
+      { executors: [base], resources: { cpu_cores: 2 } },
+    ]);
+    expect(task.executors[0].env).to.equal(null);
+  });
+
   it("submits the initial task unchanged and accepts a new task after submission", async () => {
     const task: TaskRequest = {
       name: "Example",

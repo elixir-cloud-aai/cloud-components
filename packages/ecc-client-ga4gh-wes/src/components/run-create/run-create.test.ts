@@ -72,6 +72,24 @@ const setup = async (
 };
 
 describe("ecc-client-ga4gh-wes-run-create", () => {
+  for (const params of [undefined, null]) {
+    it(`submits empty workflow parameters when the server returns ${params}`, async () => {
+      const received: RunRequest[] = [];
+      const initial = JSON.parse(
+        JSON.stringify({ ...request, workflow_params: params })
+      );
+      const { root, submit } = await setup(async (input) => {
+        received.push(input);
+        return { run_id: "created" };
+      }, initial);
+      expect(
+        root.querySelector<HTMLTextAreaElement>("#workflow-params")!.value
+      ).to.equal("{}");
+      submit.click();
+      expect(received).to.deep.equal([{ ...request, workflow_params: {} }]);
+    });
+  }
+
   it("ignores a service error after a newer prefill and finishes loading", async () => {
     const service = pendingService();
     const el = await withService(service.provider);

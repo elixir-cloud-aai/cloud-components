@@ -77,6 +77,8 @@ Assign a `RunRequest` object to the JavaScript property `runRequest` before or a
 
 In React, pass `runRequest` to the `ECCClientGa4ghWesRunCreate` wrapper from `@elixir-cloud/wes/react` shown above. If you use the raw custom element in React 18, assign `ref.current.runRequest` in an effect after mount.
 
+In React, keep `runRequest` stable with a constant, `useMemo`, or state because an inline object creates a new reference on every render and overwrites user edits. Assigning the same object again has no effect, so pass a copy (`form.runRequest = { ...example }`) to reapply it after submission or reset.
+
 ```js
 const form = document.querySelector('ecc-client-ga4gh-wes-run-create');
 form.runRequest = {
