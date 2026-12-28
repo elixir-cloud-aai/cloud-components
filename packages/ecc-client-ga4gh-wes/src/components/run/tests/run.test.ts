@@ -1236,6 +1236,11 @@ const runFiles = (el: ECCClientGa4ghWesRun) => [
   ...(el.shadowRoot?.querySelectorAll<HTMLElement>("[data-run-file]") ?? []),
 ];
 
+const runFileLabels = (el: ECCClientGa4ghWesRun) =>
+  runFiles(el).map((file) =>
+    file.querySelector("[data-run-file-label]")?.textContent?.trim()
+  );
+
 /** Renders a run and opens its first task (files show for open tasks). */
 async function renderFiles(
   provider: WesProvider,
@@ -1285,6 +1290,42 @@ describe("ecc-client-ga4gh-wes-run files in system logs", () => {
         "[data-system-logs]"
       )?.value
     ).to.equal(lines.join("\n"));
+  });
+
+  it("labels files by task and attempt, others by name", async () => {
+    const files = "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files";
+    const el = await renderFiles(
+      new FakeProvider(
+        withSystemLogs([
+          `provenance: ${files}/outputs/provenance/t1/attempt-000.json`,
+          `usage: ${files}/outputs/usage/t1/attempt-000.json`,
+          `log: ${files}/logs/tasks/t1/attempt-000/executor-0.stdout.log`,
+          `report: ${files}/outputs/report.html`,
+        ])
+      ),
+      runFileProvider()
+    );
+    expect(runFileLabels(el)).to.deep.equal([
+      "provenance (task t1, attempt 0)",
+      "usage (task t1, attempt 0)",
+      "executor-0.stdout.log (task t1, attempt 0)",
+      "report.html",
+    ]);
+  });
+
+  it("shows markup in a file's key as text", async () => {
+    const el = await renderFiles(
+      new FakeProvider(
+        withSystemLogs([
+          "https://wes.example.org/ga4gh/wes/v1/runs/run-7/files/outputs/usage/%3Cimg%20src=x%3E/attempt-000.json",
+        ])
+      ),
+      runFileProvider()
+    );
+    expect(runFileLabels(el)).to.deep.equal([
+      "usage (task <img src=x>, attempt 0)",
+    ]);
+    expect(runFiles(el)[0].querySelector("img")).to.equal(null);
   });
 
   it("offers files only for open tasks", async () => {

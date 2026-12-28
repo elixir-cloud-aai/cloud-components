@@ -110,6 +110,17 @@ System logs can name files of the run by URL, e.g. `provenance: https://wes.exam
 - **View** fetches the file with `fetchOutput()` and shows its text (JSON indented, at most 1 MiB) in a read-only code viewer;
 - **Download** saves it from the URL that `getDownloadUrl()` returns (HTTP(S) only; a string, or a `DownloadLink`, see [Output provider](./run-output#output-provider)).
 
+Each file is labelled (`data-run-file-label`) by the key in its URL (`.../runs/<run_id>/files/<key>`), so that the files of different tasks and attempts can be told apart:
+
+| Key | Label |
+| --- | --- |
+| `outputs/provenance/<task ID>/attempt-<NNN>.json` | `provenance (task <task ID>, attempt <N>)` |
+| `outputs/usage/<task ID>/attempt-<NNN>.json` | `usage (task <task ID>, attempt <N>)` |
+| `logs/tasks/<task ID>/attempt-<NNN>/<file>` | `<file> (task <task ID>, attempt <N>)` |
+| Any other key or URL | the file name, e.g. `report.html` |
+
+Attempts are shown without leading zeros (`attempt-000` is attempt 0). Labels are rendered as text only, and the full URL is the label's tooltip.
+
 The raw system logs stay shown as text. As their URLs may need the user's login and may not open in a browser on their own, a note under the heading "Files in the system logs" (`data-system-logs-hint`) points to the files offered there. Without `accepts()`, no files are offered: a link that the browser opens without the app's credentials would fail. Accept only URLs that your provider can serve with the deployment's credentials (e.g. the service's own origin and path), as system logs come from the run; `runId` is the run whose logs name the URL. For example:
 
 ```ts showLineNumbers copy filename="accepts.ts"
