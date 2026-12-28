@@ -640,6 +640,44 @@ describe("normaliseOutputs shapes", () => {
 });
 
 describe("normaliseOutputs limits", () => {
+  it("takes time by the size of values, not of their schemas", async () => {
+    const properties = Object.fromEntries(
+      Array.from({ length: 2000 }, (_, i) => [`p${i}`, FILE])
+    );
+    const read = { count: 0 };
+    const counted = new Proxy(properties, {
+      ownKeys: (target) => {
+        read.count += 1;
+        return Reflect.ownKeys(target);
+      },
+    });
+    const original = getIoSchemaValidator();
+    const valid = () => ({ valid: true, errors: [] });
+    setIoSchemaValidator({
+      check: async () => ({
+        ...valid(),
+        validateInputs: valid,
+        validateOutputs: valid,
+      }),
+    });
+    try {
+      await normaliseOutputs(
+        ioSchema({
+          properties: {
+            r: {
+              type: "array",
+              items: { type: "object", properties: counted },
+            },
+          },
+        }),
+        { state: "COMPLETE", outputs: { r: Array(100).fill({}) } }
+      );
+    } finally {
+      setIoSchemaValidator(original);
+    }
+    expect(read.count).to.equal(0);
+  });
+
   it("reports deeply nested values without exhausting the stack", async () => {
     let deep: unknown = ["x"];
     for (let i = 0; i < 6000; i += 1) deep = [deep];
@@ -652,6 +690,34 @@ describe("normaliseOutputs limits", () => {
 });
 
 describe("displaySchema", () => {
+  it("doesn't change the document, which can be frozen", async () => {
+    const freeze = <T>(value: T): T => {
+      if (typeof value === "object" && value !== null) {
+        Object.values(value).forEach(freeze);
+        Object.freeze(value);
+      }
+      return value;
+    };
+    const file = { $ref: "#/$defs/file" };
+    const outputs = {
+      keyed: {
+        type: "object",
+        additionalProperties: { anyOf: [file, { type: "null" }] },
+      },
+      list: { type: "array", items: { allOf: [file, { maxLength: 5 }] } },
+    };
+    const document = freeze(
+      ioSchema({ properties: outputs }, { $defs: { file: FILE } })
+    );
+    const copy = JSON.stringify(document);
+    const shown = Object.values(outputs).map((o) => displaySchema(document, o));
+    expect(shown).to.deep.equal([
+      { type: "object", additionalProperties: FILE },
+      { type: "array", items: FILE },
+    ]);
+    expect(JSON.stringify(document)).to.equal(copy);
+  });
+
   it("finds file references behind allOf, as the normaliser", () => {
     const document = { $defs: { file: { ...FILE, title: "A file" } } };
     const report = {

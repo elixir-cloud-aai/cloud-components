@@ -217,6 +217,9 @@ const isNullSchema = (schema: unknown): boolean =>
 class Resolver {
   private readonly base?: string;
 
+  /** Results of `shape()`, as many values can have the same schema */
+  private readonly shapes = new Map<unknown, unknown>();
+
   constructor(private readonly document: Schema) {
     const id = document.$id;
     this.base =
@@ -326,8 +329,11 @@ class Resolver {
 
   /** The schema that gives a value its shape, or the given one if none. */
   shape(schema: unknown): unknown {
-    const path = this.pathToShape(schema);
-    return path.length > 0 ? path[path.length - 1] : schema;
+    if (!this.shapes.has(schema)) {
+      const path = this.pathToShape(schema);
+      this.shapes.set(schema, path.length > 0 ? path[path.length - 1] : schema);
+    }
+    return this.shapes.get(schema);
   }
 
   /**
@@ -372,12 +378,14 @@ export function displaySchema(document: unknown, schema: unknown): unknown {
     let path = resolver.pathToShape(value);
     if (path.length === 0) path = resolver.pathToEnd(value);
     if (path.length === 0) return value;
-    const result: Schema = path.reduceRight((target, step) => ({
+    // A copy also of a path of one schema, which is the caller's
+    const merged = path.reduceRight((target, step) => ({
       ...target,
       ...Object.fromEntries(
         Object.entries(step).filter(([keyword]) => !IN_PLACE.includes(keyword))
       ),
     }));
+    const result: Schema = { ...merged };
     if (depth >= 2) return result;
     for (const keyword of ["items", "additionalProperties"]) {
       if (isObject(result[keyword])) {
@@ -880,23 +888,20 @@ function* fileStrings(
   if (!Array.isArray(value) && !isObject(value)) return;
   const isArray = Array.isArray(value);
   // Of each schema: the schemas of members by name, and that of all others
-  const members = schemas.map((schema) => {
-    const named = isArray ? schema.prefixItems : schema.properties;
-    return {
-      named: new Map(Object.entries(named ?? {})),
-      other: isArray ? schema.items : schema.additionalProperties,
-    };
-  });
+  const members = schemas.map((schema) => ({
+    named: ((isArray ? schema.prefixItems : schema.properties) ?? {}) as Schema,
+    other: isArray ? schema.items : schema.additionalProperties,
+  }));
   // Once for all members that no schema names
   const rest = resolver.applied(
     members.map(({ other }) => other),
     unions
   );
   for (const [key, member] of Object.entries(value)) {
-    const applied = members.some(({ named }) => named.has(key))
+    const applied = members.some(({ named }) => own(named, key))
       ? resolver.applied(
           members.map(({ named, other }) =>
-            named.has(key) ? named.get(key) : other
+            own(named, key) ? named[key] : other
           ),
           unions
         )
@@ -907,9 +912,10 @@ function* fileStrings(
 
 /**
  * Checks output values of file references: absolute URIs, with one of the
- * annotation's `schemes` if it has any. File references in one of several
- * branches of `anyOf` or `oneOf` aren't checked here, as the value may be
- * of another branch. Clients check every output URI against their
+ * annotation's `schemes` if it has any. It checks file references only
+ * where `fileStrings()` looks without `unions`, not in one of several
+ * branches of `anyOf` or `oneOf` (the value may be of another branch) or
+ * under other keywords (e.g. `patternProperties`, `then`). Clients check every output URI against their
  * allow-list before they show it either way.
  */
 function fileErrors(
