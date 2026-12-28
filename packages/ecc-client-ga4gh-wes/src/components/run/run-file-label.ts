@@ -2,7 +2,9 @@ import { fileName } from "../run-output/utils.js";
 
 /**
  * The key of a file in the URL of a run-files route
- * (`.../runs/<run ID>/files/<key>`), without query and fragment
+ * (`.../runs/<run ID>/files/<key>`), without query and fragment. The route
+ * and the key layouts below are Conquest's, not part of the WES standard;
+ * keep them in step with its `internal/runfiles`.
  */
 const RUN_FILE_KEY = /\/runs\/[^/]+\/files\/(.+)$/;
 

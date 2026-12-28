@@ -110,7 +110,7 @@ System logs can name files of the run by URL, e.g. `provenance: https://wes.exam
 - **View** fetches the file with `fetchOutput()` and shows its text (JSON indented, at most 1 MiB) in a read-only code viewer;
 - **Download** saves it from the URL that `getDownloadUrl()` returns (HTTP(S) only; a string, or a `DownloadLink`, see [Output provider](./run-output#output-provider)).
 
-Each file is labelled (`data-run-file-label`) by the key in its URL (`.../runs/<run_id>/files/<key>`), so that the files of different tasks and attempts can be told apart:
+Each file is labelled (`data-run-file-label`) by the key in its URL (`.../runs/<run_id>/files/<key>`), so that the files of different tasks and attempts can be told apart. The layout is that of Conquest's run-files route, not part of the WES standard; files of services with other layouts keep their file name:
 
 | Key | Label |
 | --- | --- |
