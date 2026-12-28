@@ -640,17 +640,7 @@ describe("normaliseOutputs shapes", () => {
 });
 
 describe("normaliseOutputs limits", () => {
-  it("takes time by the size of values, not of their schemas", async () => {
-    const properties = Object.fromEntries(
-      Array.from({ length: 2000 }, (_, i) => [`p${i}`, FILE])
-    );
-    const read = { count: 0 };
-    const counted = new Proxy(properties, {
-      ownKeys: (target) => {
-        read.count += 1;
-        return Reflect.ownKeys(target);
-      },
-    });
+  it("reads a schema as often for many values as for one", async () => {
     const original = getIoSchemaValidator();
     const valid = () => ({ valid: true, errors: [] });
     setIoSchemaValidator({
@@ -660,22 +650,49 @@ describe("normaliseOutputs limits", () => {
         validateOutputs: valid,
       }),
     });
-    try {
-      await normaliseOutputs(
-        ioSchema({
-          properties: {
-            r: {
-              type: "array",
-              items: { type: "object", properties: counted },
-            },
+    /** How often the properties are listed and the reference is read. */
+    const reads = async (values: unknown[]) => {
+      const count = { properties: 0, reference: 0 };
+      const properties = new Proxy(
+        { p: FILE },
+        {
+          ownKeys: (target) => {
+            count.properties += 1;
+            return Reflect.ownKeys(target);
           },
-        }),
-        { state: "COMPLETE", outputs: { r: Array(100).fill({}) } }
+        }
       );
+      const reference = {
+        get $ref() {
+          count.reference += 1;
+          return "#/$defs/file";
+        },
+      };
+      const items = {
+        type: "object",
+        properties,
+        additionalProperties: { allOf: [reference] },
+      };
+      await normaliseOutputs(
+        ioSchema(
+          { properties: { r: { type: "array", items } } },
+          { $defs: { file: FILE } }
+        ),
+        { state: "COMPLETE", outputs: { r: values } }
+      );
+      return count;
+    };
+    try {
+      for (const value of [{}, { p: "s3://b/p" }, { other: "s3://b/o" }]) {
+        // eslint-disable-next-line no-await-in-loop
+        const one = await reads([value]);
+        // eslint-disable-next-line no-await-in-loop
+        const many = await reads(Array(50).fill(value));
+        expect(many, JSON.stringify(value)).to.deep.equal(one);
+      }
     } finally {
       setIoSchemaValidator(original);
     }
-    expect(read.count).to.equal(0);
   });
 
   it("reports deeply nested values without exhausting the stack", async () => {

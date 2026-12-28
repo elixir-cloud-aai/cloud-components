@@ -217,7 +217,10 @@ const isNullSchema = (schema: unknown): boolean =>
 class Resolver {
   private readonly base?: string;
 
-  /** Results of `shape()`, as many values can have the same schema */
+  // Results of `branches()` and `shape()` by schema, as many values can have
+  // the same schema
+  private readonly branchesOf = new Map<Schema, [string, unknown[]][]>();
+
   private readonly shapes = new Map<unknown, unknown>();
 
   constructor(private readonly document: Schema) {
@@ -264,6 +267,8 @@ class Resolver {
    * those of `anyOf`, `oneOf` and `allOf`.
    */
   branches(schema: Schema): [string, unknown[]][] {
+    const known = this.branchesOf.get(schema);
+    if (known) return known;
     const found: [string, unknown[]][] = [];
     if (typeof schema.$ref === "string") {
       const target = this.lookup(schema.$ref);
@@ -275,6 +280,7 @@ class Resolver {
         found.push([keyword, options.filter((o) => !isNullSchema(o))]);
       }
     }
+    this.branchesOf.set(schema, found);
     return found;
   }
 
@@ -892,20 +898,24 @@ function* fileStrings(
     named: ((isArray ? schema.prefixItems : schema.properties) ?? {}) as Schema,
     other: isArray ? schema.items : schema.additionalProperties,
   }));
-  // Once for all members that no schema names
-  const rest = resolver.applied(
-    members.map(({ other }) => other),
-    unions
-  );
+  // For all members that no schema names; looked up once, if there are any
+  let rest: Schema[] | undefined;
   for (const [key, member] of Object.entries(value)) {
-    const applied = members.some(({ named }) => own(named, key))
-      ? resolver.applied(
-          members.map(({ named, other }) =>
-            own(named, key) ? named[key] : other
-          ),
-          unions
-        )
-      : rest;
+    let applied: Schema[];
+    if (members.some(({ named }) => own(named, key))) {
+      applied = resolver.applied(
+        members.map(({ named, other }) =>
+          own(named, key) ? named[key] : other
+        ),
+        unions
+      );
+    } else {
+      rest ??= resolver.applied(
+        members.map(({ other }) => other),
+        unions
+      );
+      applied = rest;
+    }
     yield* fileStrings(member, applied, resolver, unions, [...path, key]);
   }
 }
