@@ -16,7 +16,7 @@ import IoFormPreview from '@/components/packages/wes/IoFormPreview'
 
 ## Overview
 
-The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflow from its [GA4GH IO Schema](https://github.com/elixir-cloud-aai/ga4gh-io-schema) (version 0.3.0, commit [`2c3dc49`](https://github.com/elixir-cloud-aai/ga4gh-io-schema/tree/2c3dc49ad89f0a556272f160369a2a2d7a21dac3)). It renders the `inputs` of the schema, validates the values in the browser and emits them; the app submits them, e.g. as `workflow_params` of a WES run.
+The `ecc-client-ga4gh-wes-io-form` component renders the input form of a workflow from its [GA4GH IO Schema](https://github.com/elixir-cloud-aai/ga4gh-io-schema) (version 0.3.0, commit [`d4d75f0`](https://github.com/elixir-cloud-aai/ga4gh-io-schema/tree/d4d75f01130b9bfdc22468618582e6335c33c647)). It renders the `inputs` of the schema, validates the values in the browser and emits them; the app submits them, e.g. as `workflow_params` of a WES run.
 
 1. The schema is checked offline against the profile (see [I/O Schemas](../io-schema)). A schema that doesn't conform shows its errors, with the JSON Pointer of each, and no form.
 2. Each input gets a control by its `type`, `format` and `enum`:
