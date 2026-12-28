@@ -1,7 +1,7 @@
 /**
  * Helpers of `ecc-client-ga4gh-wes-run-output`: the rules of the GA4GH IO
  * Schema profile for showing outputs, as of commit
- * `2c3dc49ad89f0a556272f160369a2a2d7a21dac3` of
+ * `d4d75f01130b9bfdc22468618582e6335c33c647` of
  * https://github.com/elixir-cloud-aai/ga4gh-io-schema (version 0.3.0, no
  * release yet): `docs/specification/widgets.md`,
  * `docs/specification/outputs.md`, `docs/specification/files.md` and
