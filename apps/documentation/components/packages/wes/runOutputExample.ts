@@ -1,5 +1,5 @@
 // Example outputs of the GA4GH IO Schema profile, pinned to commit
-// 2c3dc49ad89f0a556272f160369a2a2d7a21dac3 of
+// d4d75f01130b9bfdc22468618582e6335c33c647 of
 // https://github.com/elixir-cloud-aai/ga4gh-io-schema: the outputs of the
 // demo workflow (examples/demo/ga4gh-io.schema.json and
 // examples/demo/expected/outputs.json), plus a list of files, files keyed by
@@ -9,7 +9,7 @@
 import type { WesOutputProvider } from '@elixir-cloud/wes/providers';
 import { withBasePath } from '@/utils/basePath';
 
-export const PROFILE_COMMIT = '2c3dc49ad89f0a556272f160369a2a2d7a21dac3';
+export const PROFILE_COMMIT = 'd4d75f01130b9bfdc22468618582e6335c33c647';
 
 export const DEMO_RUN =
   's3://conquest/v1/workflow-runs/9f1c2e4a-5b6d-4e7f-8a9b-0c1d2e3f4a5b/outputs/files/miniwdl-runs/20261113_021212_io_schema_demo/out';
