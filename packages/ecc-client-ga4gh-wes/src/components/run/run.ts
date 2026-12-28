@@ -28,6 +28,7 @@ import {
   fileName,
   readLimitedText,
 } from "../run-output/utils.js";
+import { runFileLabel } from "./run-file-label.js";
 import "@elixir-cloud/design/components/table/index.js";
 import "@elixir-cloud/design/components/button/index.js";
 import "@elixir-cloud/design/components/badge/index.js";
@@ -1216,8 +1217,11 @@ export class ECCClientGa4ghWesRun extends LitElement {
     const downloadError = this.runFileErrors.get(key);
     return html`<li class="flex flex-col gap-1 text-sm" data-run-file=${url}>
       <div class="flex flex-row flex-wrap items-center gap-2">
-        <span class="font-mono break-all flex-1 min-w-0" title=${url}
-          >${fileName(url) || url}</span
+        <span
+          class="font-mono break-all flex-1 min-w-0"
+          title=${url}
+          data-run-file-label
+          >${runFileLabel(url)}</span
         >
         <ecc-utils-design-button
           size="sm"
