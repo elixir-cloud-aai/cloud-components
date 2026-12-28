@@ -139,12 +139,21 @@ const LONE_SURROGATE =
 const USERINFO = /^([A-Za-z][A-Za-z0-9+.-]*:\/\/)[^/]*@/;
 const WINDOWS_PATH = /^[A-Za-z]:[\\/]/;
 const BAD_ESCAPE = /%(?![0-9A-Fa-f]{2})/;
-/** Most references followed in a row, against reference cycles */
-const MAX_REFS = 32;
+/** Most schemas followed in a row to a shape, against stack exhaustion */
+const MAX_STEPS = 500;
 /** Deepest value that is converted, against stack exhaustion */
 const MAX_DEPTH = 64;
-/** Keywords that give a schema a shape that values are converted by */
-const SHAPE = ["x-ga4gh-file", "items", "properties", "additionalProperties"];
+/**
+ * Keywords that give a schema a shape that values are converted by, or kept
+ * as they are (`prefixItems`)
+ */
+const SHAPE = [
+  "x-ga4gh-file",
+  "items",
+  "prefixItems",
+  "properties",
+  "additionalProperties",
+];
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -184,16 +193,35 @@ function decodeStrict(text: string): string {
   }
 }
 
+/** Keywords whose schemas apply to the same value as the schema itself */
+const IN_PLACE = ["$ref", "anyOf", "oneOf", "allOf"];
+
+/** Whether a schema has a shape of its own (see `SHAPE`). */
+const hasShape = (schema: Schema): boolean =>
+  SHAPE.some((keyword) => keyword in schema);
+
+/** Whether a schema is exactly `{"type": "null"}`. */
+const isNullSchema = (schema: unknown): boolean =>
+  isObject(schema) &&
+  Object.keys(schema).length === 1 &&
+  schema.type === "null";
+
 /**
  * Resolves the references of an IO schema within the document. Unlike
  * `resolve()` of `fields.ts` (which merges a missing target into `{}` for
  * the form) and the fail-closed walk of `bindings.ts` (which throws), the
  * normaliser follows the reference implementation: a reference that
  * doesn't resolve, or whose target lies in an embedded `$id` resource,
- * keeps the value as it is, for validation to report.
+ * leads to no shape, for validation to report.
  */
 class Resolver {
   private readonly base?: string;
+
+  // Results of `branches()` and `shape()` by schema, as many values can have
+  // the same schema
+  private readonly branchesOf = new Map<Schema, [string, unknown[]][]>();
+
+  private readonly shapes = new Map<unknown, unknown>();
 
   constructor(private readonly document: Schema) {
     const id = document.$id;
@@ -234,60 +262,137 @@ class Resolver {
   }
 
   /**
-   * Follows the `$ref` of a schema without a shape of its own; `true` if a
-   * reference doesn't resolve (the value is then kept as it is).
+   * The branches of a schema that apply to the same value, by keyword and
+   * without `{"type": "null"}`: the target of `$ref`, if it resolves, and
+   * those of `anyOf`, `oneOf` and `allOf`.
    */
-  follow(schema: unknown): unknown {
-    let current = schema;
-    for (let depth = 0; ; depth += 1) {
-      // eslint-disable-next-line no-use-before-define
-      if (
-        !isObject(current) ||
-        typeof current.$ref !== "string" ||
-        hasShape(current)
-      ) {
-        return current;
-      }
-      if (depth >= MAX_REFS) return true;
-      const target = this.lookup(current.$ref);
-      if (target === undefined) return true;
-      current = target;
+  branches(schema: Schema): [string, unknown[]][] {
+    const known = this.branchesOf.get(schema);
+    if (known) return known;
+    const found: [string, unknown[]][] = [];
+    if (typeof schema.$ref === "string") {
+      const target = this.lookup(schema.$ref);
+      if (target !== undefined) found.push(["$ref", [target]]);
     }
+    for (const keyword of IN_PLACE.slice(1)) {
+      const options = schema[keyword];
+      if (Array.isArray(options)) {
+        found.push([keyword, options.filter((o) => !isNullSchema(o))]);
+      }
+    }
+    this.branchesOf.set(schema, found);
+    return found;
+  }
+
+  /**
+   * The schemas from a schema to the one that gives a value its shape: the
+   * schema itself if it has a keyword of `SHAPE`; otherwise the first found
+   * behind `$ref`, the only branch of `anyOf` or of `oneOf` besides `null`,
+   * or `allOf`, if exactly one of its branches leads to a shape. Empty if
+   * there is none.
+   *
+   * @param visited - The schemas seen before in this search. Each is
+   *   visited once, as there can be cycles and, with shared definitions,
+   *   exponentially many ways to a schema.
+   */
+  pathToShape(
+    schema: unknown,
+    visited: Set<unknown> = new Set(),
+    steps = 0
+  ): Schema[] {
+    if (!isObject(schema) || visited.has(schema) || steps > MAX_STEPS) {
+      return [];
+    }
+    visited.add(schema);
+    if (hasShape(schema)) return [schema];
+    for (const [keyword, options] of this.branches(schema)) {
+      if (keyword === "allOf" || options.length === 1) {
+        const paths = options
+          .map((option) => this.pathToShape(option, visited, steps + 1))
+          .filter((path) => path.length > 0);
+        if (paths.length === 1) return [schema, ...paths[0]];
+      }
+    }
+    return [];
+  }
+
+  /**
+   * The schemas from a schema to the last one behind `$ref`s and single
+   * branches besides `null`, whether it has a shape or not.
+   */
+  pathToEnd(schema: unknown): Schema[] {
+    const path = new Set<Schema>();
+    let next = schema;
+    while (isObject(next) && !path.has(next)) {
+      path.add(next);
+      const step = this.branches(next).find(
+        ([keyword, options]) => keyword !== "allOf" && options.length === 1
+      );
+      next = step?.[1][0];
+    }
+    return [...path];
+  }
+
+  /** The schema that gives a value its shape, or the given one if none. */
+  shape(schema: unknown): unknown {
+    if (!this.shapes.has(schema)) {
+      const path = this.pathToShape(schema);
+      this.shapes.set(schema, path.length > 0 ? path[path.length - 1] : schema);
+    }
+    return this.shapes.get(schema);
+  }
+
+  /**
+   * All schemas that may apply to the same value as the given ones: these
+   * and those behind `$ref`, `allOf`, `anyOf` and `oneOf`, at any depth,
+   * without boolean schemas, each once.
+   *
+   * @param unions - Whether to take every branch of `anyOf` and `oneOf`, or
+   *   only a single one besides `null`.
+   */
+  applied(schemas: unknown[], unions: boolean): Schema[] {
+    const found = new Set<Schema>();
+    const pending = [...schemas];
+    while (pending.length > 0) {
+      const schema = pending.pop();
+      if (isObject(schema) && !found.has(schema)) {
+        found.add(schema);
+        for (const [keyword, options] of this.branches(schema)) {
+          const isUnion = keyword === "anyOf" || keyword === "oneOf";
+          if (unions || !isUnion || options.length === 1) {
+            for (const option of options) pending.push(option);
+          }
+        }
+      }
+    }
+    return [...found];
   }
 }
 
 /**
- * The schema of an output as a viewer needs it: local references followed
- * (the referencing schema's own keywords, e.g. `title`, override the
- * target's), a single branch besides `null` unwrapped, and the same for
- * `items` and `additionalProperties`, so that file references are seen
- * where the normaliser found them.
+ * The schema of an output as a viewer needs it: the schema that gives its
+ * value a shape, or else what local references and single branches besides
+ * `null` lead to, with the keywords next to the references and branches on
+ * the way (e.g. `title`) over its own; and the same for `items` and
+ * `additionalProperties`, so that file references are seen where the
+ * normaliser found them.
  */
 export function displaySchema(document: unknown, schema: unknown): unknown {
   if (!isObject(document)) return schema;
   const resolver = new Resolver(document);
   const flatten = (value: unknown, depth: number): unknown => {
-    let current = value;
-    for (let step = 0; step < MAX_REFS && isObject(current); step += 1) {
-      const { $ref, ...ownKeywords } = current;
-      if (typeof $ref === "string" && !hasShape(current)) {
-        const target = resolver.lookup($ref);
-        if (!isObject(target)) break;
-        current = { ...target, ...ownKeywords };
-      } else {
-        // eslint-disable-next-line no-use-before-define
-        const branch = singleBranch(current);
-        if (!isObject(branch)) break;
-        const rest = Object.fromEntries(
-          Object.entries(current).filter(
-            ([keyword]) => keyword !== "anyOf" && keyword !== "oneOf"
-          )
-        );
-        current = { ...branch, ...rest };
-      }
-    }
-    if (!isObject(current) || depth >= 2) return current;
-    const result: Record<string, unknown> = { ...current };
+    let path = resolver.pathToShape(value);
+    if (path.length === 0) path = resolver.pathToEnd(value);
+    if (path.length === 0) return value;
+    // A copy also of a path of one schema, which is the caller's
+    const merged = path.reduceRight((target, step) => ({
+      ...target,
+      ...Object.fromEntries(
+        Object.entries(step).filter(([keyword]) => !IN_PLACE.includes(keyword))
+      ),
+    }));
+    const result: Schema = { ...merged };
+    if (depth >= 2) return result;
     for (const keyword of ["items", "additionalProperties"]) {
       if (isObject(result[keyword])) {
         result[keyword] = flatten(result[keyword], depth + 1);
@@ -296,27 +401,6 @@ export function displaySchema(document: unknown, schema: unknown): unknown {
     return result;
   };
   return flatten(schema, 0);
-}
-
-/** Whether a schema has a shape of its own (see `SHAPE`). */
-function hasShape(schema: Schema): boolean {
-  return SHAPE.some((keyword) => keyword in schema);
-}
-
-/** The only branch of `anyOf` or `oneOf` that isn't `{"type": "null"}`. */
-function singleBranch(schema: Schema): unknown {
-  if (hasShape(schema)) return undefined;
-  for (const keyword of ["anyOf", "oneOf"]) {
-    const branches = schema[keyword];
-    if (Array.isArray(branches)) {
-      const others = branches.filter(
-        (b) =>
-          !(isObject(b) && Object.keys(b).length === 1 && b.type === "null")
-      );
-      if (others.length === 1) return others[0];
-    }
-  }
-  return undefined;
 }
 
 /** The output schemas of an IO schema (`outputs.properties`), by name. */
@@ -542,12 +626,17 @@ function fileUriPath(uri: string): string {
 }
 
 interface Context {
+  resolver: Resolver;
   base?: string;
   local?: string;
 }
 
-/** Turns a reported file reference into a URI. */
-function convertFile(reported: unknown, context: Context): unknown {
+/** Turns a reported file reference with the given annotation into a URI. */
+function convertFile(
+  reported: unknown,
+  annotation: unknown,
+  context: Context
+): unknown {
   let value = reported;
   if (
     isObject(value) &&
@@ -566,6 +655,15 @@ function convertFile(reported: unknown, context: Context): unknown {
   }
   let path = value as string;
   if (path.startsWith("/")) {
+    if (
+      isObject(annotation) &&
+      annotation.kind === "directory" &&
+      context.local !== undefined &&
+      (path === context.local || path === `${context.local}/`)
+    ) {
+      // The output directory itself
+      return context.base;
+    }
     if (context.local === undefined || !path.startsWith(`${context.local}/`)) {
       throw new Unconvertible("a local path outside the output directory");
     }
@@ -580,51 +678,39 @@ function convertFile(reported: unknown, context: Context): unknown {
 }
 
 /**
- * Converts a reported value into the shape of its schema: file references
- * become URIs; arrays, records, files keyed by name and single branches
- * besides `null` are converted item by item. `null` items of arrays are
- * left out, `null` members of objects kept. Other values are kept as they
- * are, for validation to report.
+ * Converts a reported value into its shape: file references become URIs;
+ * arrays, records and files keyed by name are converted item by item.
+ * `null` items of arrays are left out, `null` members of objects kept.
+ * Other values are kept as they are, for validation to report.
+ *
+ * @param value - The reported value, not nested too deeply (`tooDeep()`).
+ * @param shape - The schema that gives it its shape (`Resolver.shape()`).
+ * @param context - What the conversion needs of the run and its schema.
  */
-function convert(
-  value: unknown,
-  schemaIn: unknown,
-  resolver: Resolver,
-  context: Context,
-  depth = 0
-): unknown {
-  if (depth > MAX_DEPTH) throw new Unconvertible("nested too deeply");
-  const schema = resolver.follow(schemaIn);
-  if (!isObject(schema)) return value;
-  if ("x-ga4gh-file" in schema) return convertFile(value, context);
-  const branch = singleBranch(schema);
-  if (branch !== undefined) {
-    return convert(value, branch, resolver, context, depth + 1);
+function convert(value: unknown, shape: unknown, context: Context): unknown {
+  const { resolver } = context;
+  if (!isObject(shape)) return value;
+  if ("x-ga4gh-file" in shape) {
+    return convertFile(value, shape["x-ga4gh-file"], context);
   }
-  if (Array.isArray(value) && !("prefixItems" in schema)) {
-    const items = "items" in schema ? schema.items : true;
+  if (Array.isArray(value) && !("prefixItems" in shape)) {
+    const items = resolver.shape(shape.items);
     return value
       .filter((item) => item !== null)
-      .map((item) => convert(item, items, resolver, context, depth + 1));
+      .map((item) => convert(item, items, context));
   }
   if (isObject(value)) {
-    const properties = isObject(schema.properties) ? schema.properties : {};
-    const additional =
-      "additionalProperties" in schema ? schema.additionalProperties : true;
+    const properties = isObject(shape.properties) ? shape.properties : {};
+    const additional = resolver.shape(shape.additionalProperties);
     const result: Record<string, unknown> = {};
     for (const [key, item] of Object.entries(value)) {
+      const itemShape = own(properties, key)
+        ? resolver.shape(properties[key])
+        : additional;
       put(
         result,
         key,
-        item === null
-          ? null
-          : convert(
-              item,
-              own(properties, key) ? properties[key] : additional,
-              resolver,
-              context,
-              depth + 1
-            )
+        item === null ? null : convert(item, itemShape, context)
       );
     }
     return result;
@@ -775,54 +861,94 @@ function tooDeep(value: unknown): boolean {
   return false;
 }
 
-/** The strings in a JSON value, up to `MAX_DEPTH` levels deep. */
-function strings(value: unknown): Set<string> {
-  // Iterative and bounded: values that the normaliser keeps as they are
-  // can be nested deeper than the stack allows
-  const found = new Set<string>();
-  const stack: [unknown, number][] = [[value, 0]];
-  while (stack.length > 0) {
-    const [item, depth] = stack.pop() as [unknown, number];
-    if (typeof item === "string") found.add(item);
-    else if (depth < MAX_DEPTH && (Array.isArray(item) || isObject(item))) {
-      for (const child of Object.values(item)) stack.push([child, depth + 1]);
+/** A string in the place of a file reference. */
+interface FileString {
+  value: string;
+  path: string[];
+  annotation: Record<string, unknown>;
+}
+
+/**
+ * The strings of a value that are in the place of a file reference, by any
+ * of the schemas that apply to them: those behind `$ref`, `allOf` and a
+ * single branch of `anyOf` or `oneOf` besides `null` (with `unions`: behind
+ * every branch), and in them `prefixItems`, `items`, `properties` and
+ * `additionalProperties`.
+ *
+ * @param value - The value, not nested too deeply (see `tooDeep()`).
+ * @param schemas - The schemas that apply to it (see `Resolver.applied()`).
+ */
+function* fileStrings(
+  value: unknown,
+  schemas: Schema[],
+  resolver: Resolver,
+  unions: boolean,
+  path: string[] = []
+): Generator<FileString> {
+  if (typeof value === "string") {
+    for (const schema of schemas) {
+      const annotation = schema["x-ga4gh-file"];
+      if (isObject(annotation)) yield { value, path, annotation };
     }
   }
-  return found;
+  if (!Array.isArray(value) && !isObject(value)) return;
+  const isArray = Array.isArray(value);
+  // Of each schema: the schemas of members by name, and that of all others
+  const members = schemas.map((schema) => ({
+    named: ((isArray ? schema.prefixItems : schema.properties) ?? {}) as Schema,
+    other: isArray ? schema.items : schema.additionalProperties,
+  }));
+  // For all members that no schema names; looked up once, if there are any
+  let rest: Schema[] | undefined;
+  for (const [key, member] of Object.entries(value)) {
+    let applied: Schema[];
+    if (members.some(({ named }) => own(named, key))) {
+      applied = resolver.applied(
+        members.map(({ named, other }) =>
+          own(named, key) ? named[key] : other
+        ),
+        unions
+      );
+    } else {
+      rest ??= resolver.applied(
+        members.map(({ other }) => other),
+        unions
+      );
+      applied = rest;
+    }
+    yield* fileStrings(member, applied, resolver, unions, [...path, key]);
+  }
 }
 
 /**
  * Checks output values of file references: absolute URIs, with one of the
- * annotation's `schemes` if it has any. It walks the shapes that values are
- * converted by (file references, `allOf`, single branches besides `null`,
- * `prefixItems`, `items`, `properties`, `additionalProperties`) through
- * local references; file references in other applicators (e.g. unions of
- * several types) aren't checked here. Clients check every output URI
- * against their allow-list before they show it either way.
+ * annotation's `schemes` if it has any. It checks file references only
+ * where `fileStrings()` looks without `unions`, not in one of several
+ * branches of `anyOf` or `oneOf` (the value may be of another branch) or
+ * under other keywords (e.g. `patternProperties`, `then`). Clients check every output URI against their
+ * allow-list before they show it either way.
  */
 function fileErrors(
-  schemaIn: unknown,
+  schema: unknown,
   value: unknown,
-  path: (string | number)[],
-  resolver: Resolver,
-  errors: { path: (string | number)[]; message: string }[],
-  depth = 0
-): void {
-  if (depth > MAX_DEPTH) return;
-  const schema = resolver.follow(schemaIn);
-  if (!isObject(schema)) return;
-  const next = (sub: unknown, item: unknown, at: (string | number)[]) =>
-    fileErrors(sub, item, at, resolver, errors, depth + 1);
-  if (isObject(schema["x-ga4gh-file"]) && typeof value === "string") {
-    const match = SCHEME.exec(value);
-    const { schemes } = schema["x-ga4gh-file"];
+  path: string[],
+  resolver: Resolver
+): { path: string[]; message: string }[] {
+  const errors: { path: string[]; message: string }[] = [];
+  const schemas = resolver.applied([schema], false);
+  for (const file of fileStrings(value, schemas, resolver, false, path)) {
+    const { schemes } = file.annotation;
+    const match = SCHEME.exec(file.value);
     if (!match) {
-      errors.push({ path, message: "The value is not an absolute URI." });
+      errors.push({
+        path: file.path,
+        message: "The value is not an absolute URI.",
+      });
     } else if (Array.isArray(schemes)) {
       const scheme = match[0].slice(0, -1).toLowerCase();
       if (!schemes.includes(scheme)) {
         errors.push({
-          path,
+          path: file.path,
           message: `The scheme "${scheme}" is not one of ${schemes.join(
             ", "
           )}.`,
@@ -830,38 +956,7 @@ function fileErrors(
       }
     }
   }
-  if ("$ref" in schema && typeof schema.$ref === "string") {
-    const target = resolver.lookup(schema.$ref);
-    if (target !== undefined) next(target, value, path);
-  }
-  if (Array.isArray(schema.allOf)) {
-    for (const branch of schema.allOf) next(branch, value, path);
-  }
-  for (const keyword of ["anyOf", "oneOf"]) {
-    const branches = schema[keyword];
-    if (Array.isArray(branches)) {
-      const others = branches.filter(
-        (b) =>
-          !(isObject(b) && Object.keys(b).length === 1 && b.type === "null")
-      );
-      if (others.length === 1) next(others[0], value, path);
-    }
-  }
-  if (Array.isArray(value)) {
-    const prefix = Array.isArray(schema.prefixItems) ? schema.prefixItems : [];
-    value.forEach((item, i) => {
-      if (i < prefix.length) next(prefix[i], item, [...path, i]);
-      else if ("items" in schema) next(schema.items, item, [...path, i]);
-    });
-  } else if (isObject(value)) {
-    const properties = isObject(schema.properties) ? schema.properties : {};
-    for (const [key, item] of Object.entries(value)) {
-      if (own(properties, key)) next(properties[key], item, [...path, key]);
-      else if ("additionalProperties" in schema) {
-        next(schema.additionalProperties, item, [...path, key]);
-      }
-    }
-  }
+  return errors;
 }
 
 /**
@@ -886,13 +981,13 @@ function validationErrors(
         message: error.message,
       });
     }
-    const files: { path: (string | number)[]; message: string }[] = [];
+    let files;
     if (name === undefined) {
       const schemaProperties = isObject(schema.properties)
         ? schema.properties
         : {};
-      fileErrors(schemaProperties.outputs, value, [], resolver, files);
-    } else fileErrors(properties[name], value, [name], resolver, files);
+      files = fileErrors(schemaProperties.outputs, value, [], resolver);
+    } else files = fileErrors(properties[name], value, [name], resolver);
     for (const { path, message } of files) {
       found.push({
         output: String(path[0]),
@@ -965,7 +1060,7 @@ export async function normaliseOutputs(
   }
 
   const resolver = new Resolver(document);
-  const context: Context = { base, local };
+  const context: Context = { resolver, base, local };
   const result: NormalisedOutputs = {
     state,
     conformance: "conformant",
@@ -989,7 +1084,11 @@ export async function normaliseOutputs(
         try {
           // The validator recurses into values: refuse what's too deep
           if (tooDeep(value)) throw new Unconvertible("nested too deeply");
-          put(result.outputs, name, convert(value, prop, resolver, context));
+          put(
+            result.outputs,
+            name,
+            convert(value, resolver.shape(prop), context)
+          );
         } catch (error) {
           if (!(error instanceof Unconvertible)) throw error;
           result.unconverted.push({
@@ -1009,7 +1108,13 @@ export async function normaliseOutputs(
     if (!engineNameSet.has(engineName))
       put(result.undeclared, engineName, value);
   }
-  const found = strings(result.outputs);
+  const found = new Set<string>();
+  for (const [name, value] of Object.entries(result.outputs)) {
+    const schemas = resolver.applied([properties[name]], true);
+    for (const file of fileStrings(value, schemas, resolver, true)) {
+      found.add(file.value);
+    }
+  }
   result.unmatchedFiles = [...checked]
     .filter(([key]) => !covered.has(key))
     .map(([, segments]) => buildUri(base as string, segments))

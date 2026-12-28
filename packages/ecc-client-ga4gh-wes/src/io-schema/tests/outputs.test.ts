@@ -455,7 +455,246 @@ describe("normaliseOutputs", () => {
   });
 });
 
+describe("normaliseOutputs shapes", () => {
+  const LOCAL = { outputDir: "s3://b/r", localDir: "/out" };
+  /** The normalised outputs of a run with one output, `r`. */
+  const normaliseOne = (
+    output: Record<string, unknown>,
+    value: unknown,
+    $defs: Record<string, unknown> = {},
+    options: Record<string, unknown> = LOCAL
+  ) =>
+    normaliseOutputs(
+      ioSchema(
+        { properties: { r: output } },
+        { $defs: { file: FILE, ...$defs } }
+      ),
+      { state: "COMPLETE", outputs: { r: value } },
+      options
+    );
+  const REF = { $ref: "#/$defs/file" };
+
+  const converted: [
+    string,
+    Record<string, unknown>,
+    Record<string, unknown>
+  ][] = [
+    [
+      "allOf next to a $ref without a shape",
+      { $ref: "#/$defs/text", allOf: [REF] },
+      { text: { type: "string" } },
+    ],
+    [
+      "a single branch next to a $ref",
+      { $ref: "#/$defs/text", anyOf: [REF, { type: "null" }] },
+      { text: { type: "string" } },
+    ],
+    [
+      "allOf in a single branch",
+      { oneOf: [{ allOf: [REF] }, { type: "null" }] },
+      {},
+    ],
+    [
+      "allOf next to a union",
+      { anyOf: [{ minLength: 1 }, { maxLength: 99 }], allOf: [REF] },
+      {},
+    ],
+    ["the same definition twice", { allOf: [REF, REF] }, {}],
+    [
+      "a single branch, not the items of allOf",
+      {
+        anyOf: [REF, { type: "null" }],
+        allOf: [{ items: { minLength: 1 } }],
+      },
+      {},
+    ],
+  ];
+  for (const [name, output, defs] of converted) {
+    it(`converts files behind ${name}`, async () => {
+      const result = await normaliseOne(output, "/out/a.txt", defs);
+      expect(result.outputs.r).to.equal("s3://b/r/a.txt");
+    });
+  }
+
+  it("converts files behind allOf in lists, records and files by name", async () => {
+    const file = { title: "A file", allOf: [REF] };
+    const list = await normaliseOne({ type: "array", items: file }, [
+      "/out/a.txt",
+      null,
+    ]);
+    expect(list.outputs.r).to.deep.equal(["s3://b/r/a.txt"]);
+    const record = await normaliseOne(
+      { type: "object", properties: { f: file }, additionalProperties: file },
+      { f: "/out/a.txt", g: "/out/b.txt" }
+    );
+    expect(record.outputs.r).to.deep.equal({
+      f: "s3://b/r/a.txt",
+      g: "s3://b/r/b.txt",
+    });
+  });
+
+  it("keeps values of tuples, also behind allOf", async () => {
+    const tuple = { type: "array", prefixItems: [FILE] };
+    const result = await normaliseOne({ allOf: [tuple] }, ["/out/a.txt"]);
+    expect(result.outputs.r).to.deep.equal(["/out/a.txt"]);
+    expect(result.errors.map(({ pointer }) => pointer)).to.deep.equal(["/r/0"]);
+  });
+
+  it("checks file references next to a $ref", async () => {
+    const s3Only = { "x-ga4gh-file": { kind: "file", schemes: ["s3"] } };
+    const result = await normaliseOne(
+      { $ref: "#/$defs/text", allOf: [{ type: "string", ...s3Only }] },
+      "https://example.org/a.txt",
+      { text: { type: "string" } }
+    );
+    expect(result.conformance).to.equal("non-conformant");
+    expect(result.errors.map(({ pointer }) => pointer)).to.deep.equal(["/r"]);
+  });
+
+  it("visits cycles and shared definitions once", async () => {
+    const defs: Record<string, unknown> = {
+      loop: { allOf: [{ $ref: "#/$defs/loop" }, REF] },
+      d0: REF,
+    };
+    // 2^60 ways to the file
+    for (let i = 1; i <= 60; i += 1) {
+      const ref = { $ref: `#/$defs/d${i - 1}` };
+      defs[`d${i}`] = { allOf: [ref, { ...ref }] };
+    }
+    // The validator, which isn't bounded, is left out
+    const original = getIoSchemaValidator();
+    const valid = () => ({ valid: true, errors: [] });
+    setIoSchemaValidator({
+      check: async () => ({
+        ...valid(),
+        validateInputs: valid,
+        validateOutputs: valid,
+      }),
+    });
+    try {
+      for (const name of ["loop", "d60"]) {
+        // eslint-disable-next-line no-await-in-loop
+        const result = await normaliseOne(
+          { $ref: `#/$defs/${name}` },
+          "/out/a.txt",
+          defs,
+          { ...LOCAL, files: ["a.txt"] }
+        );
+        expect(result.outputs.r, name).to.equal("s3://b/r/a.txt");
+        expect(result.unmatchedFiles, name).to.deep.equal([]);
+      }
+    } finally {
+      setIoSchemaValidator(original);
+    }
+  });
+
+  it("takes the root directory as the output directory", async () => {
+    const directory = { type: "string", "x-ga4gh-file": { kind: "directory" } };
+    const result = await normaliseOne(
+      directory,
+      "/",
+      {},
+      {
+        outputDir: "s3://b/r/",
+        localDir: "/",
+      }
+    );
+    expect(result.outputs.r).to.equal("s3://b/r");
+  });
+
+  it("finds listed files in the place of file references only", async () => {
+    const uri = (name: string) => `s3://b/r/${name}.txt`;
+    const options = {
+      ...LOCAL,
+      files: ["a", "b", "c", "d", "e", "f"].map((name) => `${name}.txt`),
+    };
+    const result = await normaliseOne(
+      {
+        oneOf: [
+          {
+            type: "object",
+            properties: {
+              tuple: {
+                type: "array",
+                prefixItems: [REF, { type: "string" }],
+                items: { allOf: [REF] },
+              },
+              text: { type: "string" },
+            },
+            additionalProperties: { anyOf: [REF, { type: "integer" }] },
+          },
+          { type: "array", items: REF },
+        ],
+      },
+      {
+        tuple: [uri("a"), uri("b"), uri("c")],
+        text: uri("d"),
+        other: uri("e"),
+      },
+      {},
+      options
+    );
+    expect(result.conformance).to.equal("conformant");
+    expect(result.unmatchedFiles).to.deep.equal([uri("b"), uri("d"), uri("f")]);
+  });
+});
+
 describe("normaliseOutputs limits", () => {
+  it("reads a schema as often for many values as for one", async () => {
+    const original = getIoSchemaValidator();
+    const valid = () => ({ valid: true, errors: [] });
+    setIoSchemaValidator({
+      check: async () => ({
+        ...valid(),
+        validateInputs: valid,
+        validateOutputs: valid,
+      }),
+    });
+    /** How often the properties are listed and the reference is read. */
+    const reads = async (values: unknown[]) => {
+      const count = { properties: 0, reference: 0 };
+      const properties = new Proxy(
+        { p: FILE },
+        {
+          ownKeys: (target) => {
+            count.properties += 1;
+            return Reflect.ownKeys(target);
+          },
+        }
+      );
+      const reference = {
+        get $ref() {
+          count.reference += 1;
+          return "#/$defs/file";
+        },
+      };
+      const items = {
+        type: "object",
+        properties,
+        additionalProperties: { allOf: [reference] },
+      };
+      await normaliseOutputs(
+        ioSchema(
+          { properties: { r: { type: "array", items } } },
+          { $defs: { file: FILE } }
+        ),
+        { state: "COMPLETE", outputs: { r: values } }
+      );
+      return count;
+    };
+    try {
+      for (const value of [{}, { p: "s3://b/p" }, { other: "s3://b/o" }]) {
+        // eslint-disable-next-line no-await-in-loop
+        const one = await reads([value]);
+        // eslint-disable-next-line no-await-in-loop
+        const many = await reads(Array(50).fill(value));
+        expect(many, JSON.stringify(value)).to.deep.equal(one);
+      }
+    } finally {
+      setIoSchemaValidator(original);
+    }
+  });
+
   it("reports deeply nested values without exhausting the stack", async () => {
     let deep: unknown = ["x"];
     for (let i = 0; i < 6000; i += 1) deep = [deep];
@@ -468,6 +707,62 @@ describe("normaliseOutputs limits", () => {
 });
 
 describe("displaySchema", () => {
+  it("doesn't change the document, which can be frozen", async () => {
+    const freeze = <T>(value: T): T => {
+      if (typeof value === "object" && value !== null) {
+        Object.values(value).forEach(freeze);
+        Object.freeze(value);
+      }
+      return value;
+    };
+    const file = { $ref: "#/$defs/file" };
+    const outputs = {
+      keyed: {
+        type: "object",
+        additionalProperties: { anyOf: [file, { type: "null" }] },
+      },
+      list: { type: "array", items: { allOf: [file, { maxLength: 5 }] } },
+    };
+    const document = freeze(
+      ioSchema({ properties: outputs }, { $defs: { file: FILE } })
+    );
+    const copy = JSON.stringify(document);
+    const shown = Object.values(outputs).map((o) => displaySchema(document, o));
+    expect(shown).to.deep.equal([
+      { type: "object", additionalProperties: FILE },
+      { type: "array", items: FILE },
+    ]);
+    expect(JSON.stringify(document)).to.equal(copy);
+  });
+
+  it("finds file references behind allOf, as the normaliser", () => {
+    const document = { $defs: { file: { ...FILE, title: "A file" } } };
+    const report = {
+      title: "Report",
+      allOf: [{ $ref: "#/$defs/file" }, { minLength: 1 }],
+    };
+    expect(displaySchema(document, report)).to.deep.equal({
+      ...FILE,
+      title: "Report",
+    });
+    expect(
+      displaySchema(document, { type: "array", items: report })
+    ).to.deep.equal({ type: "array", items: { ...FILE, title: "Report" } });
+  });
+
+  it("follows references to schemas without a shape", () => {
+    const document = {
+      $defs: { text: { type: "string" }, loop: { $ref: "#/$defs/loop" } },
+    };
+    expect(
+      displaySchema(document, { $ref: "#/$defs/text", title: "Text" })
+    ).to.deep.equal({ type: "string", title: "Text" });
+    expect(displaySchema(document, { $ref: "#/$defs/loop" })).to.deep.equal({
+      $ref: "#/$defs/loop",
+    });
+    expect(displaySchema(document, true)).to.equal(true);
+  });
+
   it("follows references and single branches, also of items", () => {
     const document = {
       $defs: {

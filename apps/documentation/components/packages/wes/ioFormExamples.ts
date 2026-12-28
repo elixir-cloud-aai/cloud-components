@@ -1,5 +1,5 @@
 // Example IO schemas of the GA4GH IO Schema profile, pinned to commit
-// 2c3dc49ad89f0a556272f160369a2a2d7a21dac3 of
+// d4d75f01130b9bfdc22468618582e6335c33c647 of
 // https://github.com/elixir-cloud-aai/ga4gh-io-schema (examples/demo,
 // examples/workflows and tests/data/nextflow/fetchngs/expected.json), for the preview of ecc-client-ga4gh-wes-io-form.
 
