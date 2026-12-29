@@ -516,6 +516,19 @@ describe("normaliseOutputs shapes", () => {
     });
   }
 
+  // Unions with a branch that allows more than null
+  const kept: [string, unknown][] = [
+    ["whose type has null and another type", { type: ["null", "integer"] }],
+    ["without a type", { title: "Anything" }],
+    ["that is true", true],
+  ];
+  for (const [name, branch] of kept) {
+    it(`keeps values of unions with a branch ${name}`, async () => {
+      const result = await normaliseOne({ anyOf: [REF, branch] }, "/out/a.txt");
+      expect(result.outputs.r).to.equal("/out/a.txt");
+    });
+  }
+
   it("converts files behind allOf in lists, records and files by name", async () => {
     const file = { title: "A file", allOf: [REF] };
     const list = await normaliseOne({ type: "array", items: file }, [
@@ -783,6 +796,11 @@ describe("displaySchema", () => {
         title: "Optional",
       })
     ).to.deep.equal({ ...FILE, title: "Optional" });
+    expect(
+      displaySchema(document, {
+        anyOf: [{ $ref: "#/$defs/file" }, { type: "null", title: "No file" }],
+      })
+    ).to.deep.equal({ ...FILE, title: "A file" });
     expect(displaySchema(document, { $ref: "#/nowhere" })).to.deep.equal({
       $ref: "#/nowhere",
     });
