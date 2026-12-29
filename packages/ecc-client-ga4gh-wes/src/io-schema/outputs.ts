@@ -200,11 +200,18 @@ const IN_PLACE = ["$ref", "anyOf", "oneOf", "allOf"];
 const hasShape = (schema: Schema): boolean =>
   SHAPE.some((keyword) => keyword in schema);
 
-/** Whether a schema is exactly `{"type": "null"}`. */
-const isNullSchema = (schema: unknown): boolean =>
-  isObject(schema) &&
-  Object.keys(schema).length === 1 &&
-  schema.type === "null";
+/**
+ * Whether the type of a schema is only `null` (`"null"` or `["null"]`), also
+ * with other keywords, such as a `title`: these can't allow another value.
+ */
+const isNullSchema = (schema: unknown): boolean => {
+  if (!isObject(schema)) return false;
+  const { type } = schema;
+  return (
+    type === "null" ||
+    (Array.isArray(type) && type.length === 1 && type[0] === "null")
+  );
+};
 
 /**
  * Resolves the references of an IO schema within the document. Unlike
@@ -263,8 +270,8 @@ class Resolver {
 
   /**
    * The branches of a schema that apply to the same value, by keyword and
-   * without `{"type": "null"}`: the target of `$ref`, if it resolves, and
-   * those of `anyOf`, `oneOf` and `allOf`.
+   * without those for `null` (see `isNullSchema`): the target of `$ref`, if
+   * it resolves, and those of `anyOf`, `oneOf` and `allOf`.
    */
   branches(schema: Schema): [string, unknown[]][] {
     const known = this.branchesOf.get(schema);
