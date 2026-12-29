@@ -18,6 +18,10 @@
  * The checkout must be clean and at the commit to pin; `<version>` is the
  * profile version that the commit implements (default `0.3.0`). Run
  * `npx prettier --write src/io-schema` afterwards.
+ *
+ * `src/io-schema/tests/fixtures/wes-outputs.ts` comes from a newer commit
+ * than the other files (see their headers): don't pin an older one than
+ * that, as this would remove test vectors.
  */
 import { execFileSync } from "child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "fs";
