@@ -361,7 +361,8 @@ export class ECCClientGa4ghWesRun extends LitElement {
     const { request } = this.run;
     const workflowUrl = request.workflow_url;
     const linkWorkflow =
-      /^https?:\/\//i.test(workflowUrl) && URL.canParse(workflowUrl);
+      /^https?:\/\//i.test(workflowUrl) &&
+      ECCClientGa4ghWesRun.isProbablyUrl(workflowUrl);
 
     return html`
       <div class="mt-4">
