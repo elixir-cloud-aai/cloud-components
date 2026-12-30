@@ -344,6 +344,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   }
 
   private async handleSubmit(): Promise<void> {
+    if (this.submitting) return;
+
     if (!this._provider) {
       this.error = "No provider available";
       return;
