@@ -188,6 +188,66 @@ describe("ecc-client-ga4gh-tes-run-create", () => {
     expect(task.executors[0].env).to.equal(null);
   });
 
+  it("treats undefined executor fields as missing in the form and submission", async () => {
+    const base = { image: "ubuntu", command: ["ls"] };
+    const received: TaskRequest[] = [];
+    const el = await create(
+      mockProvider({
+        createTask: async (input) => {
+          received.push(input);
+          return { id: "created" };
+        },
+      })
+    );
+    el.task = {
+      executors: [
+        {
+          ...base,
+          workdir: undefined,
+          stdin: undefined,
+          stdout: undefined,
+          stderr: undefined,
+        },
+      ],
+    };
+    await el.updateComplete;
+    for (const label of ["Workdir", "Stdin", "Stdout", "Stderr"]) {
+      expect(
+        el.shadowRoot!.querySelector<HTMLInputElement>(`[label="${label}"]`)!
+          .value
+      ).to.equal("");
+    }
+    buttonByText(el, "Submit Task").click();
+    expect(received).to.deep.equal([{ executors: [base] }]);
+  });
+
+  it("takes an independent snapshot of a reactive task proxy", async () => {
+    const command = ["ls"];
+    const task = new Proxy(
+      { name: "Example", executors: [{ image: "ubuntu", command }] },
+      {}
+    );
+    const received: TaskRequest[] = [];
+    const el = await create(
+      mockProvider({
+        createTask: async (input) => {
+          received.push(input);
+          return { id: "created" };
+        },
+      })
+    );
+    el.task = task;
+    await el.updateComplete;
+    command.push("-a");
+    expect(
+      el.shadowRoot!.querySelector<HTMLInputElement>('[label="Name"]')!.value
+    ).to.equal("Example");
+    buttonByText(el, "Submit Task").click();
+    expect(received).to.deep.equal([
+      { name: "Example", executors: [{ image: "ubuntu", command: ["ls"] }] },
+    ]);
+  });
+
   it("submits the initial task unchanged and accepts a new task after submission", async () => {
     const task: TaskRequest = {
       name: "Example",

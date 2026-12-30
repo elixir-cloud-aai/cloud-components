@@ -90,21 +90,79 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
     });
   }
 
-  it("ignores a service error after a newer prefill and finishes loading", async () => {
+  it("shows a service error after a newer prefill and finishes loading", async () => {
     const service = pendingService();
     const el = await withService(service.provider);
     el.runRequest = request;
     await el.updateComplete;
-    service.reject(new Error("stale error"));
+    service.reject(new Error("service unavailable"));
     const root = el.shadowRoot!;
     await waitUntil(
       () => !root.querySelector<HTMLButtonElement>('[type="submit"]')!.disabled
     );
-    expect(root.textContent).not.to.contain("stale error");
+    expect(root.textContent).to.contain("service unavailable");
     expect(
       root.querySelector<HTMLInputElement>("#workflow-version")!.value
     ).to.equal("1.1");
   });
+
+  it("keeps a visible service error across prefills until the provider changes", async () => {
+    const service = pendingService();
+    const el = await withService(service.provider);
+    const root = el.shadowRoot!;
+    service.reject(new Error("service unavailable"));
+    await waitUntil(() => !!root.querySelector(".error-message"));
+    el.runRequest = request;
+    await el.updateComplete;
+    expect(root.textContent).to.contain("service unavailable");
+    const next = pendingService();
+    el.provider = next.provider;
+    next.resolve(serviceInfo);
+    await nextFrame();
+    expect(root.textContent).not.to.contain("service unavailable");
+  });
+
+  for (const [type, version] of [
+    ["CWL", "v1.2"],
+    ["WDL", "2.0"],
+    ["WDL", "1.1"],
+  ] as const) {
+    it(`selects ${type} ${version} exactly once when service info arrives`, async () => {
+      const service = pendingService();
+      const el = await withService(service.provider);
+      el.runRequest = {
+        ...request,
+        workflow_type: type,
+        workflow_type_version: version,
+      };
+      await el.updateComplete;
+      service.resolve(serviceInfo);
+      const root = el.shadowRoot!;
+      await waitUntil(
+        () => !root.querySelector<HTMLSelectElement>("#workflow-type")!.disabled
+      );
+      const checkSelection = async (
+        id: string,
+        value: string,
+        placeholder: string
+      ) => {
+        const select = root.querySelector<HTMLSelectElement>(`#${id}`)!;
+        const label = select.querySelector("ecc-utils-design-select-value")!;
+        expect(label.getAttribute("placeholder")).to.equal(placeholder);
+        expect(select.value).to.equal(value);
+        expect(
+          select.querySelectorAll(
+            `ecc-utils-design-select-item[value="${value}"]`
+          )
+        ).to.have.length(1);
+        await waitUntil(
+          () => label.shadowRoot!.querySelector("span")?.textContent === value
+        );
+      };
+      await checkSelection("workflow-type", type, "Select workflow type");
+      await checkSelection("workflow-version", version, "Select version");
+    });
+  }
 
   it("keeps the latest provider's options and defaults after an older success", async () => {
     const old = pendingService();

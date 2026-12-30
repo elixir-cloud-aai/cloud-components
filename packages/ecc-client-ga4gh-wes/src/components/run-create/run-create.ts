@@ -71,6 +71,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
   @property({ attribute: false }) runRequest?: RunRequest;
 
   @state() private serviceInfo: ServiceInfo | null = null;
+  @state() private serviceError: string | null = null;
   @state() private loading = false;
   @state() private submitting = false;
   @state() private error: string | null = null;
@@ -168,7 +169,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
 
   private async loadServiceInfo(): Promise<void> {
     this.serviceInfoLoad += 1;
-    const { serviceInfoLoad, prefill } = this;
+    const { serviceInfoLoad } = this;
+    this.serviceError = null;
     this.serviceInfo = null;
     if (!this._provider) {
       this.loading = false;
@@ -215,9 +217,8 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         }
       }
     } catch (err) {
-      if (serviceInfoLoad !== this.serviceInfoLoad || prefill !== this.prefill)
-        return;
-      this.error =
+      if (serviceInfoLoad !== this.serviceInfoLoad) return;
+      this.serviceError =
         err instanceof Error ? err.message : "Failed to load service info";
       console.error("Failed to load service info:", err);
     } finally {
@@ -552,8 +553,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
                 <ecc-utils-design-select-value
                   placeholder=${this.loading
                     ? "Loading workflow types..."
-                    : (this.prefill && this.formData.workflowType) ||
-                      "Select workflow type"}
+                    : "Select workflow type"}
                 >
                 </ecc-utils-design-select-value>
               </ecc-utils-design-select-trigger>
@@ -582,8 +582,7 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
                 <ecc-utils-design-select-value
                   placeholder=${this.loading
                     ? "Loading versions..."
-                    : (this.prefill && this.formData.workflowTypeVersion) ||
-                      "Select version"}
+                    : "Select version"}
                 >
                 </ecc-utils-design-select-value>
               </ecc-utils-design-select-trigger>
@@ -692,9 +691,11 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       `;
     }
 
-    if (!this.serviceInfo) return html``;
+    const types = Object.keys(this.serviceInfo?.workflow_type_versions ?? {});
+    const supplied = this.prefill?.workflow_type;
+    if (supplied && !types.includes(supplied)) types.push(supplied);
 
-    return Object.keys(this.serviceInfo.workflow_type_versions).map(
+    return types.map(
       (type) => html`
         <ecc-utils-design-select-item value=${type}>
           ${type}
@@ -712,13 +713,22 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
       `;
     }
 
-    if (!this.serviceInfo || !this.formData.workflowType) return html``;
+    const { workflowType } = this.formData;
+    if (!workflowType) return html``;
 
-    const versions =
-      this.serviceInfo.workflow_type_versions[this.formData.workflowType]
-        ?.workflow_type_version || [];
+    const versions = new Set(
+      this.serviceInfo?.workflow_type_versions[
+        workflowType
+      ]?.workflow_type_version
+    );
+    if (
+      this.prefill?.workflow_type === workflowType &&
+      this.prefill.workflow_type_version
+    ) {
+      versions.add(this.prefill.workflow_type_version);
+    }
 
-    return versions.map(
+    return Array.from(versions).map(
       (version) => html`
         <ecc-utils-design-select-item value=${version}>
           ${version}
@@ -820,6 +830,9 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
           </div>
 
           <!-- Messages -->
+          ${this.serviceError
+            ? html`<div class="error-message mt-4">${this.serviceError}</div>`
+            : ""}
           ${this.error
             ? html` <div class="error-message mt-4">${this.error}</div> `
             : ""}

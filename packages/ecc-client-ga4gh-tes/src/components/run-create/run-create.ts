@@ -85,7 +85,8 @@ const emptyForm = (): FormState => ({
 // Servers may return null for unset fields. Normalize the copy used by
 // both the editable form and an unchanged submission.
 const copyTask = (source: TaskRequest): TaskRequest => {
-  const task = structuredClone(source);
+  // JSON snapshots reactive proxies and omits undefined optional fields.
+  const task: TaskRequest = JSON.parse(JSON.stringify(source));
   const fields = [
     task,
     task.resources,
