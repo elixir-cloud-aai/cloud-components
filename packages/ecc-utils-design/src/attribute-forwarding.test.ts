@@ -1,5 +1,5 @@
 // eslint-disable-next-line import/no-extraneous-dependencies
-import { fixture, expect, html } from "@open-wc/testing";
+import { fixture, fixtureSync, expect, html } from "@open-wc/testing";
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { executeServerCommand } from "@web/test-runner-commands";
 import { LitElement } from "lit";
@@ -40,6 +40,21 @@ const tick = () =>
     setTimeout(resolve, 0);
   });
 
+/**
+ * Render components inside a plain wrapper element and wait for them. For a
+ * plain element, `fixture` waits for an animation frame instead, which WebKit
+ * can hold back for seconds on busy runners.
+ */
+const wrapperFixture = async (template: Parameters<typeof fixtureSync>[0]) => {
+  const wrapper = fixtureSync<HTMLElement>(template);
+  await Promise.all(
+    Array.from(wrapper.querySelectorAll<LitElement>("*")).map(
+      (element) => element.updateComplete
+    )
+  );
+  return wrapper;
+};
+
 class AriaDefaultsTestElement extends LitElement {
   static properties = {
     defaultLabel: { type: String },
@@ -79,7 +94,7 @@ customElements.define("aria-defaults-test", AriaDefaultsTestElement);
 
 describe("component ARIA defaults", () => {
   const create = async () => {
-    const wrapper = await fixture<HTMLElement>(html`
+    const wrapper = await wrapperFixture(html`
       <div>
         <aria-defaults-test></aria-defaults-test>
         <span id="external-label">External label</span>
@@ -256,7 +271,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("combines the consumer description with the built-in error reference", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
           <${tag} aria-describedby="consumer-description"></${tag}>
           <p id="consumer-description">Extra details</p>
@@ -313,7 +328,7 @@ components.forEach(({ tag, inner, native }) => {
     it("exposes external elements as accessible label and description", async function check() {
       // Accessibility snapshots only reflect the real tree in Chromium.
       if (!navigator.userAgent.includes("Chrome")) this.skip();
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
            <span id="lbl">Full name</span>
            <${tag} aria-labelledby="lbl" aria-describedby="err"></${tag}>
@@ -361,7 +376,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("clears references removed while detached after reconnecting", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
           <${tag} aria-describedby="detached-hint"></${tag}>
           <p id="detached-hint">Original hint</p>
@@ -384,7 +399,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("resolves references inserted and replaced after rendering", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div><${tag} aria-describedby="error"></${tag}></div>`
       );
       const el = wrapper.querySelector(tag) as HTMLElement;
@@ -409,7 +424,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("keeps pending reference changes when another control disconnects", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
           <${tag} aria-describedby="first-hint"></${tag}>
           <${tag} aria-describedby="second-hint"></${tag}>
@@ -432,7 +447,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("resolves aria-errormessage as an element reference", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
           <${tag} aria-errormessage="error"></${tag}>
           <p id="error">Name is required</p>
@@ -448,7 +463,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("mirrors accessible text from non-text sources in the fallback", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
           <${tag}></${tag}>
           <span id="fallback-label" aria-label="Account name"></span>
@@ -489,7 +504,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("updates fallback text when a nested accessible name changes", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
           <${tag}></${tag}>
           <span
@@ -530,7 +545,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("restores the built-in error reference after a fallback override is removed", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
           <${tag}></${tag}>
           <span id="fallback-description" aria-label="Extra details"></span>
@@ -587,7 +602,7 @@ components.forEach(({ tag, inner, native }) => {
       const attributes = relationships
         .map(([attribute]) => `${attribute}="related"`)
         .join(" ");
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div><${tag} ${attributes}></${tag}></div>`
       );
       const host = wrapper.querySelector(tag) as HTMLElement;
@@ -629,7 +644,7 @@ components.forEach(({ tag, inner, native }) => {
     });
 
     it("clears native description references while other references remain", async () => {
-      const wrapper = await fixture<HTMLElement>(
+      const wrapper = await wrapperFixture(
         `<div>
           <${tag} aria-describedby="hint" aria-labelledby="name"></${tag}>
           <p id="hint">Helpful text</p>

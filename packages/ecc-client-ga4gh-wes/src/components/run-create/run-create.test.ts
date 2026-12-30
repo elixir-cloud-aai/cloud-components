@@ -1,9 +1,9 @@
 /* eslint-disable import/no-extraneous-dependencies, @typescript-eslint/no-non-null-assertion */
 import {
+  aTimeout,
   expect,
   fixture,
   html,
-  nextFrame,
   oneEvent,
   waitUntil,
 } from "@open-wc/testing";
@@ -39,6 +39,11 @@ const pendingService = () => {
   provider.getServiceInfo = () => info;
   return { provider, resolve: resolveInfo, reject: rejectInfo };
 };
+
+// Promise callbacks and Lit updates all run before the next task. Not
+// `nextFrame`: WebKit can hold back animation frames for seconds on busy
+// runners.
+const settled = () => aTimeout(0);
 
 const withService = (provider: RestWesProvider) =>
   fixture<ECCClientGa4ghWesRunCreate>(
@@ -118,7 +123,7 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
     const next = pendingService();
     el.provider = next.provider;
     next.resolve(serviceInfo);
-    await nextFrame();
+    await settled();
     expect(root.textContent).not.to.contain("service unavailable");
   });
 
@@ -178,7 +183,7 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
       ...serviceInfo,
       workflow_type_versions: { CWL: { workflow_type_version: ["v1.2"] } },
     });
-    await nextFrame();
+    await settled();
     expect(type.value).to.equal("WDL");
     expect(type.textContent).to.contain("WDL");
     expect(
@@ -193,7 +198,7 @@ describe("ecc-client-ga4gh-wes-run-create", () => {
     el.provider = current.provider;
     await el.updateComplete;
     old.reject(new Error("stale error"));
-    await nextFrame();
+    await settled();
     const root = el.shadowRoot!;
     const type = root.querySelector<HTMLSelectElement>("#workflow-type")!;
     expect(root.textContent).not.to.contain("stale error");
