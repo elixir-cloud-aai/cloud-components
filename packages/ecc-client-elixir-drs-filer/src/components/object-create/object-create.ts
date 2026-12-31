@@ -206,11 +206,22 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
       return;
     }
 
-    // Basic validation
+    let validationError: string | undefined;
     if (!this.formData.name) {
-      this.error = "Object name is required";
+      validationError = "Object name is required";
+    } else if (this.formData.checksums.length === 0) {
+      validationError = "At least one checksum is required";
+    } else if (
+      this.objectType === "blob" &&
+      this.formData.accessMethods.length === 0
+    ) {
+      validationError = "At least one access method is required for blobs";
+    }
+
+    if (validationError) {
+      this.error = validationError;
       const event = new CustomEvent("ecc-drs-object-create-validation-failed", {
-        detail: { errors: ["Object name is required"] },
+        detail: { errors: [validationError] },
         bubbles: true,
         composed: true,
       });
@@ -234,9 +245,12 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
           this.formData.aliases.length > 0 ? this.formData.aliases : undefined,
         size: this.formData.size,
         checksums: this.formData.checksums,
-        access_methods: this.formData.accessMethods,
+        ...(this.formData.accessMethods.length > 0 && {
+          access_methods: this.formData.accessMethods,
+        }),
+        // The presence of contents distinguishes a bundle from a blob.
         contents:
-          this.objectType === "bundle" && this.formData.contents.length > 0
+          this.objectType === "bundle"
             ? this.formData.contents
                 .filter((content) => content.id.trim()) // Only include non-empty IDs
                 .map((content) => ({ name: content.id, id: content.id }))
@@ -557,14 +571,8 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
                     <ecc-utils-design-select-item value="https"
                       >HTTPS</ecc-utils-design-select-item
                     >
-                    <ecc-utils-design-select-item value="http"
-                      >HTTP</ecc-utils-design-select-item
-                    >
                     <ecc-utils-design-select-item value="ftp"
                       >FTP</ecc-utils-design-select-item
-                    >
-                    <ecc-utils-design-select-item value="sftp"
-                      >SFTP</ecc-utils-design-select-item
                     >
                     <ecc-utils-design-select-item value="s3"
                       >S3</ecc-utils-design-select-item

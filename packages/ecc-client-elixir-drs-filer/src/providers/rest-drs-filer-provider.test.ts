@@ -1,12 +1,14 @@
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { expect } from "@open-wc/testing";
+import type { DrsObjectRegister } from "./drs-filer-provider.js";
 import { RestDrsFilerProvider } from "./rest-drs-filer-provider.js";
 
 const base = "https://example.org/ga4gh/drs/v1";
-const metadata = {
+const metadata: DrsObjectRegister = {
   name: "empty.txt",
   size: 0,
   created_time: "2026-01-01T00:00:00Z",
+  access_methods: [{ type: "https" }],
   checksums: [{ type: "md5", checksum: "d41d8cd98f00b204e9800998ecf8427e" }],
 };
 
@@ -39,6 +41,22 @@ describe("DRS-Filer REST provider", () => {
     checkRequest("POST", "/objects/register");
     expect(request.headers.get("Content-Type")).to.equal("application/json");
     expect(await request.json()).to.deep.equal(metadata);
+  });
+
+  it("rejects unauthorized registration with the HTTP error", async () => {
+    response = new Response(null, { status: 401, statusText: "Unauthorized" });
+
+    try {
+      await provider.createObject(metadata);
+    } catch (error) {
+      checkRequest("POST", "/objects/register");
+      expect(error).to.be.instanceOf(Error);
+      expect((error as Error).message).to.equal(
+        "Failed to register object: Unauthorized"
+      );
+      return;
+    }
+    expect.fail("Expected registration to reject");
   });
 
   it("rejects a response without a string identifier", async () => {
