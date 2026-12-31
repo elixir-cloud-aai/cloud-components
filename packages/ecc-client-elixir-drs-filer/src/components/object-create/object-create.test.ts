@@ -21,19 +21,19 @@ async function setup(type: "blob" | "bundle") {
     ></ecc-client-elixir-drs-filer-object-create>
   `);
   const root = el.shadowRoot!;
-  const edit = (selector: string, value: string) =>
+  const edit = (selector: string, value: string, index = 0) =>
     root
-      .querySelector(selector)!
-      .dispatchEvent(
+      .querySelectorAll(selector)
+      [index].dispatchEvent(
         new CustomEvent("ecc-input-changed", { detail: { value } })
       );
-  const click = async (label: string) => {
+  const click = async (label: string, index = 0) => {
     const buttons = root.querySelectorAll<HTMLElement>(
       "ecc-utils-design-button"
     );
     Array.from(buttons)
-      .find((b) => b.textContent?.trim() === label)!
-      .click();
+      .filter((b) => b.textContent?.trim() === label)
+      [index].click();
     await el.updateComplete;
   };
   const addChecksum = async () => {
@@ -43,6 +43,18 @@ async function setup(type: "blob" | "bundle") {
   const addAccessMethod = async () => {
     await click("Add Access Method");
     edit('[placeholder="Enter access URL"]', url);
+  };
+  const addContent = async (id: string, index: number, parent?: number) => {
+    if (parent === undefined) await click("Add Content Object");
+    else await click("Add Child", parent);
+    edit('[placeholder="Enter DRS object ID"]', id, index);
+  };
+  const omitAccessUrl = () => {
+    root
+      .querySelector("ecc-utils-design-checkbox")!
+      .dispatchEvent(
+        new CustomEvent("ecc-input-changed", { detail: { checked: false } })
+      );
   };
   const submit = async () => {
     const created = oneEvent(el, "ecc-drs-object-created");
@@ -63,7 +75,16 @@ async function setup(type: "blob" | "bundle") {
   edit("#object-name", "example");
   edit("#object-type", type);
   await el.updateComplete;
-  return { addChecksum, addAccessMethod, click, edit, submit, expectInvalid };
+  return {
+    addChecksum,
+    addAccessMethod,
+    addContent,
+    omitAccessUrl,
+    click,
+    edit,
+    submit,
+    expectInvalid,
+  };
 }
 
 describe("DRS-Filer object registration", () => {
@@ -87,11 +108,138 @@ describe("DRS-Filer object registration", () => {
     );
   });
 
+  it("blocks an empty or whitespace-only checksum even after a valid row", async () => {
+    const form = await setup("bundle");
+    await form.addChecksum();
+    await form.click("Add Checksum");
+    await form.expectInvalid("Enter a value for each checksum");
+    form.edit('[placeholder="Enter checksum value"]', "   ", 1);
+    await form.expectInvalid("Enter a value for each checksum");
+  });
+
+  it("blocks empty and whitespace-only access URLs before registration", async () => {
+    const form = await setup("blob");
+    await form.addChecksum();
+    await form.click("Add Access Method");
+    await form.expectInvalid("Enter a non-empty access URL");
+    form.edit('[placeholder="Enter access URL"]', "  ");
+    await form.expectInvalid("Enter a non-empty access URL");
+  });
+
+  it("allows a type-only access method when the URL is omitted", async () => {
+    const form = await setup("blob");
+    await form.addChecksum();
+    await form.click("Add Access Method");
+    form.omitAccessUrl();
+    const object = await form.submit();
+    expect(object.access_methods?.[0].type).to.equal("https");
+    expect(object.access_methods?.[0].access_url).to.equal(undefined);
+  });
+
+  it("promotes children of a blank row to the nearest named ancestor", async () => {
+    const form = await setup("bundle");
+    await form.addChecksum();
+    await form.addContent("root", 0);
+    await form.addContent("  ", 1, 0);
+    await form.addContent("child", 2, 1);
+    const object = await form.submit();
+    expect(object.contents?.[0].contents).to.deep.equal([
+      { name: "child", id: "child" },
+    ]);
+  });
+
+  it("keeps children, grandchildren and siblings in their displayed order", async () => {
+    const form = await setup("bundle");
+    await form.addChecksum();
+    await form.addContent("parent", 0);
+    await form.addContent("first", 1, 0);
+    await form.addContent("grandchild", 2, 1);
+    await form.addContent("second", 3, 0);
+    await form.addContent("other", 4);
+    const object = await form.submit();
+    expect(object.contents).to.deep.equal([
+      {
+        name: "parent",
+        id: "parent",
+        contents: [
+          {
+            name: "first",
+            id: "first",
+            contents: [{ name: "grandchild", id: "grandchild" }],
+          },
+          { name: "second", id: "second" },
+        ],
+      },
+      { name: "other", id: "other" },
+    ]);
+  });
+
+  it("promotes children when removing a parent without adopting them into a sibling", async () => {
+    const form = await setup("bundle");
+    await form.addChecksum();
+    await form.addContent("other", 0);
+    await form.addContent("parent", 1);
+    await form.addContent("child", 2, 1);
+    await form.addContent("grandchild", 3, 2);
+    await form.click("Remove", 2); // Checksum, other, parent
+    const object = await form.submit();
+    expect(object.contents).to.deep.equal([
+      { name: "other", id: "other" },
+      {
+        name: "child",
+        id: "child",
+        contents: [{ name: "grandchild", id: "grandchild" }],
+      },
+    ]);
+  });
+
+  it("outdents a child without taking its siblings with it", async () => {
+    const form = await setup("bundle");
+    await form.addChecksum();
+    await form.addContent("parent", 0);
+    await form.addContent("move", 1, 0);
+    await form.addContent("stay", 2, 0);
+    await form.click("← Outdent");
+    const object = await form.submit();
+    expect(object.contents).to.deep.equal([
+      {
+        name: "parent",
+        id: "parent",
+        contents: [{ name: "stay", id: "stay" }],
+      },
+      { name: "move", id: "move" },
+    ]);
+  });
+
+  it("prevents depth gaps and keeps an indented subtree together", async () => {
+    const form = await setup("bundle");
+    await form.addChecksum();
+    await form.addContent("root", 0);
+    await form.addContent("child", 1);
+    await form.addContent("leaf", 2, 1);
+    await form.click("Indent →", 0);
+    await form.click("Indent →", 1);
+    await form.click("Indent →", 1);
+    const object = await form.submit();
+    expect(object.contents).to.deep.equal([
+      {
+        name: "root",
+        id: "root",
+        contents: [
+          {
+            name: "child",
+            id: "child",
+            contents: [{ name: "leaf", id: "leaf" }],
+          },
+        ],
+      },
+    ]);
+  });
+
   it("omits empty access methods and keeps bundle contents", async () => {
     const form = await setup("bundle");
     await form.addChecksum();
-    await form.click("Add Content Object");
-    form.edit('[placeholder="Enter DRS object ID"]', "child");
+    await form.addContent("child", 0);
     const object = await form.submit();
     expect(object).not.to.have.property("access_methods");
     expect(object.contents).to.deep.equal([{ name: "child", id: "child" }]);

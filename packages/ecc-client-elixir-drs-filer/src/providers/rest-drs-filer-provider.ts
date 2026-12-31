@@ -8,6 +8,9 @@ import {
   RegisterResponse,
 } from "./drs-filer-provider.js";
 
+// Keep credentials off the provider's enumerable properties.
+const accessTokens = new WeakMap<RestDrsFilerProvider, string>();
+
 /**
  * Implementation of the DrsFilerProvider interface using direct REST API calls
  * This class provides DRS-Filer specific functionality for object management
@@ -15,16 +18,30 @@ import {
 export class RestDrsFilerProvider implements DrsFilerProvider {
   readonly baseUrl: string;
 
-  constructor(baseUrl: string, private readonly accessToken?: string) {
+  constructor(baseUrl: string, accessToken?: string) {
+    if (accessToken) accessTokens.set(this, accessToken);
     this.baseUrl = baseUrl.replace(/\/+$/, "");
   }
 
   protected fetch(input: RequestInfo | URL, init?: RequestInit) {
-    const headers = new Headers(init?.headers);
-    if (this.accessToken) {
-      headers.set("Authorization", `Bearer ${this.accessToken}`);
+    // Resolve relative URLs just as fetch does, including the document base.
+    const request = new Request(input, init);
+    const accessToken = accessTokens.get(this);
+    if (
+      (accessToken || request.headers.has("Authorization")) &&
+      new URL(request.url).protocol !== "https:"
+    ) {
+      throw new Error("Bearer authentication requires HTTPS");
     }
-    return fetch(input, { ...init, headers });
+    if (accessToken) {
+      try {
+        request.headers.set("Authorization", `Bearer ${accessToken}`);
+      } catch {
+        // Some runtimes include the rejected header value in the error.
+        throw new Error("Invalid bearer token");
+      }
+    }
+    return fetch(request);
   }
 
   async getObjects(

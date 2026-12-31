@@ -19,6 +19,9 @@ that API. Earlier releases that register objects at `POST /objects` are unsuppor
 Pass a bearer token from your application's login flow to the provider.
 Registration requires a signed-in user, listing requires an admin by default,
 and replacement and deletion require an owner or admin. Keep tokens out of HTML.
+Authenticated requests require HTTPS, including relative URLs resolved against
+the document base. For local development, use an HTTPS proxy or omit the
+token when running DRS-Filer with authentication disabled.
 
 ```js
 import "@elixir-cloud/drs-filer";
@@ -36,6 +39,11 @@ document.body.append(form);
 `createObject(metadata)` and `updateObject(id, metadata)` return the object ID
 as a string. Updating replaces the complete metadata. Use `deleteObject(id)`
 to remove an object.
+
+If a registration response is lost, repeating `createObject` can create a
+second object. For a caller-controlled ID, use `createObjectWithId(id, metadata)`
+from the first attempt. It uses PUT and can replace an existing object, so
+only reuse an ID whose metadata you intend to replace.
 
 Listing uses an opaque page token in place of a numeric offset. The last
 page omits `nextPageToken`.

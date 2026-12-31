@@ -8,6 +8,7 @@ import {
   DrsObjectRegister,
   AccessMethodRegister,
   ChecksumRegister,
+  ContentsObjectRegister,
 } from "../../providers/index.js";
 import "@elixir-cloud/design/components/button/index.js";
 import "@elixir-cloud/design/components/input/index.js";
@@ -44,7 +45,7 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
   ];
 
   @property({ type: String, reflect: true }) baseUrl = "";
-  @property({ attribute: false, reflect: true }) provider?: DrsFilerProvider;
+  @property({ attribute: false }) provider?: DrsFilerProvider;
 
   @state() private loading = false;
   @state() private error: string | null = null;
@@ -186,13 +187,13 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
   private updateAccessMethod(
     index: number,
     field: string,
-    value: string
+    value: string | undefined
   ): void {
     const updatedMethods = [...this.formData.accessMethods];
     if (field === "url") {
       updatedMethods[index] = {
         ...updatedMethods[index],
-        access_url: { url: value },
+        access_url: value === undefined ? undefined : { url: value },
       };
     } else {
       updatedMethods[index] = { ...updatedMethods[index], [field]: value };
@@ -212,10 +213,20 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
     } else if (this.formData.checksums.length === 0) {
       validationError = "At least one checksum is required";
     } else if (
+      this.formData.checksums.some(({ checksum }) => !checksum.trim())
+    ) {
+      validationError = "Enter a value for each checksum";
+    } else if (
       this.objectType === "blob" &&
       this.formData.accessMethods.length === 0
     ) {
       validationError = "At least one access method is required for blobs";
+    } else if (
+      this.formData.accessMethods.some(
+        (method) => method.access_url && !method.access_url.url.trim()
+      )
+    ) {
+      validationError = "Enter a non-empty access URL";
     }
 
     if (validationError) {
@@ -250,11 +261,7 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
         }),
         // The presence of contents distinguishes a bundle from a blob.
         contents:
-          this.objectType === "bundle"
-            ? this.formData.contents
-                .filter((content) => content.id.trim()) // Only include non-empty IDs
-                .map((content) => ({ name: content.id, id: content.id }))
-            : undefined,
+          this.objectType === "bundle" ? this.bundleContents() : undefined,
       };
 
       const objectId = await this._provider.createObject(drsObject);
@@ -584,8 +591,20 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
                 </ecc-utils-design-select>
               </div>
               <div>
-                <ecc-utils-design-label>Access URL</ecc-utils-design-label>
+                <label class="flex items-center gap-2">
+                  <ecc-utils-design-checkbox
+                    .checked=${!!method.access_url}
+                    @ecc-input-changed=${(e: CustomEvent) =>
+                      this.updateAccessMethod(
+                        index,
+                        "url",
+                        e.detail.checked ? "" : undefined
+                      )}
+                  ></ecc-utils-design-checkbox>
+                  Include access URL
+                </label>
                 <ecc-utils-design-input
+                  .disabled=${!method.access_url}
                   placeholder="Enter access URL"
                   .value=${method.access_url?.url || ""}
                   @ecc-input-changed=${(e: CustomEvent) =>
@@ -706,7 +725,7 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
                     type="button"
                     variant="outline"
                     size="sm"
-                    @click=${() => this.indentContent(index)}
+                    @click=${() => this.changeBundleContent(index, "indent")}
                   >
                     Indent →
                   </ecc-utils-design-button>
@@ -718,7 +737,7 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
                     type="button"
                     variant="outline"
                     size="sm"
-                    @click=${() => this.outdentContent(index)}
+                    @click=${() => this.changeBundleContent(index, "outdent")}
                   >
                     ← Outdent
                   </ecc-utils-design-button>
@@ -728,7 +747,7 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
               type="button"
               variant="outline"
               size="sm"
-              @click=${() => this.removeBundleContent(index)}
+              @click=${() => this.changeBundleContent(index, "remove")}
             >
               Remove
             </ecc-utils-design-button>
@@ -761,11 +780,70 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
     };
   }
 
-  private removeBundleContent(index: number): void {
-    this.formData = {
-      ...this.formData,
-      contents: this.formData.contents.filter((_, i) => i !== index),
-    };
+  private bundleContents(): ContentsObjectRegister[] {
+    const roots: ContentsObjectRegister[] = [];
+    const parents: ContentsObjectRegister[] = [];
+    this.formData.contents.forEach(({ id, depth }) => {
+      parents.length = depth;
+      const parent = parents[depth - 1];
+      if (!id.trim()) {
+        // Promote children of an unfilled row to its nearest named ancestor.
+        if (parent) parents.push(parent);
+        return;
+      }
+      const item = { name: id, id };
+      if (parent) {
+        parent.contents ??= [];
+        parent.contents.push(item);
+      } else {
+        roots.push(item);
+      }
+      parents.push(item);
+    });
+    return roots;
+  }
+
+  // Descendants immediately follow a row until the next sibling or ancestor.
+  private subtreeEnd(index: number): number {
+    const { contents } = this.formData;
+    let end = index + 1;
+    while (
+      end < contents.length &&
+      contents[end].depth > contents[index].depth
+    ) {
+      end += 1;
+    }
+    return end;
+  }
+
+  private changeBundleContent(
+    index: number,
+    action: "indent" | "outdent" | "remove"
+  ): void {
+    const contents = [...this.formData.contents];
+    const { depth } = contents[index];
+    const end = this.subtreeEnd(index);
+    if (
+      action === "indent" &&
+      (index === 0 || depth > contents[index - 1].depth)
+    ) {
+      return;
+    }
+
+    const shift = action === "indent" ? 1 : -1;
+    const start = action === "remove" ? index + 1 : index;
+    for (let i = start; i < end; i += 1) {
+      contents[i] = { ...contents[i], depth: contents[i].depth + shift };
+    }
+    if (action === "remove") contents.splice(index, 1);
+    if (action === "outdent") {
+      // Keep later siblings with their original parent, before the moved subtree.
+      let next = end;
+      while (next < contents.length && contents[next].depth >= depth) next += 1;
+      const siblings = contents.splice(end, next - end);
+      contents.splice(index, 0, ...siblings);
+    }
+    this.formData = { ...this.formData, contents };
   }
 
   private updateBundleContent(index: number, value: string): void {
@@ -775,37 +853,13 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
   }
 
   private addNestedContent(parentIndex: number): void {
-    // Insert a new content item right after the parent with increased depth
     const updatedContents = [...this.formData.contents];
     const parentDepth = updatedContents[parentIndex].depth;
-    updatedContents.splice(parentIndex + 1, 0, {
+    updatedContents.splice(this.subtreeEnd(parentIndex), 0, {
       id: "",
       depth: parentDepth + 1,
     });
     this.formData = { ...this.formData, contents: updatedContents };
-  }
-
-  private indentContent(index: number): void {
-    const updatedContents = [...this.formData.contents];
-    if (updatedContents[index].depth < 3) {
-      // Max depth limit
-      updatedContents[index] = {
-        ...updatedContents[index],
-        depth: updatedContents[index].depth + 1,
-      };
-      this.formData = { ...this.formData, contents: updatedContents };
-    }
-  }
-
-  private outdentContent(index: number): void {
-    const updatedContents = [...this.formData.contents];
-    if (updatedContents[index].depth > 0) {
-      updatedContents[index] = {
-        ...updatedContents[index],
-        depth: updatedContents[index].depth - 1,
-      };
-      this.formData = { ...this.formData, contents: updatedContents };
-    }
   }
 
   render() {
