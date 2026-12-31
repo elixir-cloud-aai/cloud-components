@@ -5,6 +5,7 @@ import {
   Service,
   DrsObjectRegister,
   ServiceRegister,
+  RegisterResponse,
 } from "./drs-filer-provider.js";
 
 /**
@@ -12,55 +13,36 @@ import {
  * This class provides DRS-Filer specific functionality for object management
  */
 export class RestDrsFilerProvider implements DrsFilerProvider {
-  // eslint-disable-next-line no-useless-constructor
-  constructor(public readonly baseUrl: string) {}
+  readonly baseUrl: string;
 
-  /**
-   * Sends every request of this provider. Override it in a subclass to add
-   * headers (e.g. `Authorization`) or otherwise change requests.
-   */
-  // eslint-disable-next-line class-methods-use-this
-  protected fetch(input: RequestInfo | URL, init?: RequestInit) {
-    return fetch(input, init);
+  constructor(baseUrl: string, private readonly accessToken?: string) {
+    this.baseUrl = baseUrl.replace(/\/+$/, "");
   }
 
-  // Base DRS operations (inherited from DrsProvider)
+  protected fetch(input: RequestInfo | URL, init?: RequestInit) {
+    const headers = new Headers(init?.headers);
+    if (this.accessToken) {
+      headers.set("Authorization", `Bearer ${this.accessToken}`);
+    }
+    return fetch(input, { ...init, headers });
+  }
+
   async getObjects(
-    limit?: number,
-    offset = 0
-  ): Promise<{
-    objects: DrsObject[];
-    pagination?: {
-      offset: number;
-      limit: number;
-      total: number;
-    };
-  }> {
-    let url = `${this.baseUrl}/objects`;
+    pageSize?: number,
+    pageToken?: string
+  ): Promise<{ objects: DrsObject[]; nextPageToken?: string }> {
     const params = new URLSearchParams();
+    if (pageSize !== undefined) params.set("pageSize", String(pageSize));
+    if (pageToken !== undefined) params.set("pageToken", pageToken);
 
-    if (offset > 0) {
-      params.append("offset", offset.toString());
-    }
-
-    if (limit !== undefined) {
-      params.append("limit", limit.toString());
-    }
-
-    if (params.toString()) {
-      url += `?${params.toString()}`;
-    }
-
-    const response = await this.fetch(url);
+    const query = params.toString();
+    const response = await this.fetch(
+      `${this.baseUrl}/objects${query ? `?${query}` : ""}`
+    );
     if (!response.ok) {
       throw new Error(`Failed to fetch objects: ${response.statusText}`);
     }
-
-    const data = await response.json();
-    return {
-      objects: data.objects || [],
-      pagination: data.pagination,
-    };
+    return response.json();
   }
 
   async getObject(objectId: string, expand = false): Promise<DrsObject> {
@@ -99,66 +81,38 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
   }
 
   // DRS-Filer specific operations
-  async createObject(object: DrsObjectRegister): Promise<string> {
-    const response = await this.fetch(`${this.baseUrl}/objects`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
+  private async registerObject(
+    object: DrsObjectRegister,
+    id?: string
+  ): Promise<RegisterResponse> {
+    const path = id === undefined ? "register" : encodeURIComponent(id);
+    const response = await this.fetch(`${this.baseUrl}/objects/${path}`, {
+      method: id === undefined ? "POST" : "PUT",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify(object),
     });
 
     if (!response.ok) {
-      throw new Error(`Failed to create object: ${response.statusText}`);
+      throw new Error(`Failed to register object: ${response.statusText}`);
     }
 
     const result = await response.json();
-    return result.id;
+    if (typeof result !== "string" || !result) {
+      throw new Error("Expected a DRS object identifier");
+    }
+    return result;
   }
 
-  async createObjectWithId(
-    id: string,
-    object: DrsObjectRegister
-  ): Promise<string> {
-    const encodedObjectId = encodeURIComponent(id);
-    const response = await this.fetch(
-      `${this.baseUrl}/objects/${encodedObjectId}`,
-      {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(object),
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error(`Failed to create/update object: ${response.statusText}`);
-    }
-
-    const result = await response.json();
-    return result.id;
+  createObject(object: DrsObjectRegister): Promise<string> {
+    return this.registerObject(object);
   }
 
-  async updateObject(id: string, object: DrsObjectRegister): Promise<string> {
-    const encodedObjectId = encodeURIComponent(id);
-    const response = await this.fetch(
-      `${this.baseUrl}/objects/${encodedObjectId}`,
-      {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(object),
-      }
-    );
+  createObjectWithId(id: string, object: DrsObjectRegister): Promise<string> {
+    return this.registerObject(object, id);
+  }
 
-    if (!response.ok) {
-      throw new Error(`Failed to update object: ${response.statusText}`);
-    }
-
-    const result = await response.json();
-    return result.id;
+  updateObject(id: string, object: DrsObjectRegister): Promise<string> {
+    return this.registerObject(object, id);
   }
 
   async deleteObject(id: string): Promise<void> {

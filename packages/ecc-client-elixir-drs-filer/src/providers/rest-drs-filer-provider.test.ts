@@ -1,0 +1,98 @@
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { expect } from "@open-wc/testing";
+import { RestDrsFilerProvider } from "./rest-drs-filer-provider.js";
+
+const base = "https://example.org/ga4gh/drs/v1";
+const metadata = {
+  name: "empty.txt",
+  size: 0,
+  created_time: "2026-01-01T00:00:00Z",
+  checksums: [{ type: "md5", checksum: "d41d8cd98f00b204e9800998ecf8427e" }],
+};
+
+describe("DRS-Filer REST provider", () => {
+  const provider = new RestDrsFilerProvider(`${base}/`, "test-token");
+  const originalFetch = window.fetch;
+  let request: Request;
+  let response: Response;
+
+  beforeEach(() => {
+    window.fetch = async (input, init) => {
+      request = new Request(input, init);
+      return response;
+    };
+  });
+
+  afterEach(() => {
+    window.fetch = originalFetch;
+  });
+
+  function checkRequest(method: string, path: string) {
+    expect(request.method).to.equal(method);
+    expect(request.url).to.equal(base + path);
+    expect(request.headers.get("Authorization")).to.equal("Bearer test-token");
+  }
+
+  it("registers metadata and returns the generated string ID", async () => {
+    response = new Response('"generated"');
+    expect(await provider.createObject(metadata)).to.equal("generated");
+    checkRequest("POST", "/objects/register");
+    expect(request.headers.get("Content-Type")).to.equal("application/json");
+    expect(await request.json()).to.deep.equal(metadata);
+  });
+
+  it("rejects a response without a string identifier", async () => {
+    response = new Response('{"id":"legacy"}');
+    try {
+      await provider.createObject(metadata);
+      expect.fail("Expected registration to fail");
+    } catch (error) {
+      expect((error as Error).message).to.include("DRS object identifier");
+    }
+  });
+
+  it("follows an opaque page token until the last page", async () => {
+    const page = { objects: [{ id: "a" }], nextPageToken: "a+/=" };
+    response = new Response(JSON.stringify(page));
+    const first = await provider.getObjects(1);
+    checkRequest("GET", "/objects?pageSize=1");
+    expect(first).to.deep.equal(page);
+
+    response = new Response('{"objects":[]}');
+    const last = await provider.getObjects(1, first.nextPageToken);
+    checkRequest("GET", "/objects?pageSize=1&pageToken=a%2B%2F%3D");
+    expect(last).to.deep.equal({ objects: [] });
+  });
+
+  (["createObjectWithId", "updateObject"] as const).forEach((method) => {
+    it(`${method} replaces metadata and returns the string ID`, async () => {
+      response = new Response('"a:b"');
+      expect(await provider[method]("a:b", metadata)).to.equal("a:b");
+      checkRequest("PUT", "/objects/a%3Ab");
+      expect(await request.json()).to.deep.equal(metadata);
+    });
+  });
+
+  it("deletes an object without parsing an empty response", async () => {
+    response = new Response(null, { status: 204 });
+    await provider.deleteObject("a:b");
+    checkRequest("DELETE", "/objects/a%3Ab");
+  });
+
+  it("omits credentials when no token is configured", async () => {
+    response = new Response('{"objects":[]}');
+    await new RestDrsFilerProvider(base).getObjects();
+    expect(request.url).to.equal(`${base}/objects`);
+    expect(request.headers.has("Authorization")).to.equal(false);
+  });
+
+  it("reports denied listing instead of returning an empty page", async () => {
+    response = new Response(null, { status: 403, statusText: "Forbidden" });
+    try {
+      await provider.getObjects();
+      expect.fail("Expected listing to fail");
+    } catch (error) {
+      expect((error as Error).message).to.include("Forbidden");
+    }
+  });
+});

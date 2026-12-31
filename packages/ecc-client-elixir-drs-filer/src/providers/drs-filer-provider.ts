@@ -1,6 +1,6 @@
 /* eslint-disable import/named */
 /**
- * Types for the GA4GH DRS API based on OpenAPI specification v1.2.0
+ * Types for the DRS-Filer extensions to GA4GH DRS 1.5
  */
 
 // Import base types from the GA4GH DRS package
@@ -39,7 +39,9 @@ export interface AccessURLRegister {
 export interface AccessMethodRegister {
   type: AccessMethodType;
   access_url?: AccessURLRegister;
+  cloud?: string;
   region?: string;
+  available?: boolean;
 }
 
 // ContentsObjectRegister interface for bundle contents registration (DRS-Filer specific)
@@ -88,9 +90,7 @@ export interface ServiceRegister {
 }
 
 // RegisterResponse interface for creation responses
-export interface RegisterResponse {
-  id: string;
-}
+export type RegisterResponse = string;
 
 // Re-export base types for convenience
 export type {
@@ -111,7 +111,12 @@ export type {
  * Interface defining the operations required for DRS-Filer data providers
  * Extends the base DrsProvider with DRS-Filer specific creation and deletion operations
  */
-export interface DrsFilerProvider extends DrsProvider {
+export interface DrsFilerProvider extends Omit<DrsProvider, "getObjects"> {
+  getObjects(
+    pageSize?: number,
+    pageToken?: string
+  ): Promise<{ objects: DrsObject[]; nextPageToken?: string }>;
+
   // Creation methods (DRS-Filer specific)
   createObject(object: DrsObjectRegister): Promise<string>;
   createObjectWithId(id: string, object: DrsObjectRegister): Promise<string>;
