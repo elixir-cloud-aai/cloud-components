@@ -359,6 +359,10 @@ export class ECCClientGa4ghWesRun extends LitElement {
   private renderOverviewTab() {
     if (!this.run) return html``;
     const { request } = this.run;
+    const workflowUrl = request.workflow_url;
+    const linkWorkflow =
+      /^https?:\/\//i.test(workflowUrl) &&
+      ECCClientGa4ghWesRun.isProbablyUrl(workflowUrl);
 
     return html`
       <div class="mt-4">
@@ -399,15 +403,19 @@ export class ECCClientGa4ghWesRun extends LitElement {
                   <ecc-utils-design-separator></ecc-utils-design-separator>
                   <div class="flex flex-row gap-2 w-full justify-between">
                     <dt class="text-muted-foreground">Workflow URL</dt>
-                    <dd>
-                      <a
-                        href="${request.workflow_url}"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        class="text-primary hover:underline break-all"
-                      >
-                        ${request.workflow_url}
-                      </a>
+                    <dd class="break-all">
+                      ${linkWorkflow
+                        ? html`
+                            <a
+                              href=${workflowUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              class="text-primary hover:underline"
+                            >
+                              ${workflowUrl}
+                            </a>
+                          `
+                        : workflowUrl}
                     </dd>
                   </div>
                 </dl>
