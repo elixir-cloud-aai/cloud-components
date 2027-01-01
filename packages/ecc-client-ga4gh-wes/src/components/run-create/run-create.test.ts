@@ -77,6 +77,70 @@ const setup = async (
 };
 
 describe("ecc-client-ga4gh-wes-run-create", () => {
+  it("shows the run ID after clearing the form until Reset is clicked", async () => {
+    const { el, root, submit } = await setup(
+      async () => ({ run_id: "first" }),
+      request
+    );
+    const submitted = oneEvent(el, "ecc-run-submitted");
+    submit.click();
+    await submitted;
+    await el.updateComplete;
+
+    expect(
+      root.querySelector<HTMLInputElement>("#workflow-url")!.value
+    ).to.equal("");
+    expect(
+      root.querySelector(".success-message")?.textContent?.trim()
+    ).to.equal("Workflow submitted successfully! Run ID: first");
+
+    root
+      .querySelector<HTMLButtonElement>('[variant="outline"][type="button"]')!
+      .click();
+    await el.updateComplete;
+    expect(root.querySelector(".success-message")).to.equal(null);
+  });
+
+  it("clears the previous run ID while submitting and shows the new ID on success", async () => {
+    let finish!: () => void;
+    const pending = new Promise<{ run_id: string }>((resolve) => {
+      finish = () => resolve({ run_id: "second" });
+    });
+    const { el, root, submit, edit } = await setup(
+      async (input) =>
+        input.workflow_url === request.workflow_url
+          ? { run_id: "first" }
+          : pending,
+      request
+    );
+    const first = oneEvent(el, "ecc-run-submitted");
+    submit.click();
+    await first;
+    await el.updateComplete;
+
+    edit("#workflow-url", "second.wdl");
+    edit("#workflow-type", "WDL");
+    edit("#workflow-version", "1.1");
+    await el.updateComplete;
+    expect(
+      root.querySelector(".success-message")?.textContent?.trim()
+    ).to.equal("Workflow submitted successfully! Run ID: first");
+    expect(submit.disabled).to.equal(false);
+
+    const second = oneEvent(el, "ecc-run-submitted");
+    submit.click();
+    await el.updateComplete;
+    expect(submit.disabled).to.equal(true);
+    expect(root.querySelector(".success-message")).to.equal(null);
+
+    finish();
+    await second;
+    await el.updateComplete;
+    expect(
+      root.querySelector(".success-message")?.textContent?.trim()
+    ).to.equal("Workflow submitted successfully! Run ID: second");
+  });
+
   for (const params of [undefined, null]) {
     it(`submits empty workflow parameters when the server returns ${params}`, async () => {
       const received: RunRequest[] = [];

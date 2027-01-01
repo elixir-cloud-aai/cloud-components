@@ -451,10 +451,6 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
 
       const result = await this._provider.runWorkflow(runRequest);
 
-      if (this.prefill === submittedPrefill) {
-        this.success = `Workflow submitted successfully! Run ID: ${result.run_id}`;
-      }
-
       // Emit success event
       this.dispatchEvent(
         new CustomEvent("ecc-run-submitted", {
@@ -467,7 +463,10 @@ export class ECCClientGa4ghWesRunCreate extends LitElement {
         })
       );
 
-      if (this.prefill === submittedPrefill) this.resetForm();
+      if (this.prefill === submittedPrefill) {
+        this.resetForm();
+        this.success = `Workflow submitted successfully! Run ID: ${result.run_id}`;
+      }
     } catch (err) {
       const error =
         err instanceof Error ? err.message : "Failed to submit workflow";
