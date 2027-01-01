@@ -186,7 +186,9 @@ describe("fetchWithTimeout()", () => {
       {},
       20
     );
-    expect(await rejectionOf(response.json())).to.be.instanceOf(SyntaxError);
+    // By name: WebKit's is a `DOMException`
+    const error = await rejectionOf(response.json());
+    expect((error as Error).name).to.equal("SyntaxError");
 
     // Also once the deadline has expired
     await new Promise((resolve) => {
