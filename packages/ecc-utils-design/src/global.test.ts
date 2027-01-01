@@ -1,5 +1,11 @@
 /* eslint-disable import/no-extraneous-dependencies */
-import { expect, fixture, html, waitUntil } from "@open-wc/testing";
+import {
+  expect,
+  fixture,
+  fixtureSync,
+  html,
+  waitUntil,
+} from "@open-wc/testing";
 import { LitElement } from "lit";
 import { GlobalStyles } from "./global.js";
 import "./components/badge/index.js";
@@ -19,9 +25,12 @@ customElements.define("test-theme-host", TestThemeHost);
 const inShadow = (el: Element | null | undefined, selector: string) =>
   el?.shadowRoot?.querySelector(selector) as HTMLElement;
 
+// Fixtures with a plain root element use `fixtureSync`: `fixture` would wait for
+// an animation frame, which WebKit can hold back for seconds on busy runners.
+
 /** Serialize a color the same way the browser serializes computed styles. */
-const resolveColor = async (value: string) => {
-  const probe = await fixture<HTMLElement>(
+const resolveColor = (value: string) => {
+  const probe = fixtureSync<HTMLElement>(
     html`<div style="background-color: ${value}"></div>`
   );
   return getComputedStyle(probe).backgroundColor;
@@ -62,12 +71,13 @@ describe("GlobalStyles", () => {
 
     // The code editor host is width: 100%, the case that used to overflow
     it("keeps full-width surfaces within their container", async () => {
-      const wrapper = await fixture<HTMLElement>(html`
+      const wrapper = fixtureSync<HTMLElement>(html`
         <div style="width: 200px">
           <ecc-utils-design-code surface value="{}"></ecc-utils-design-code>
         </div>
       `);
-      const el = wrapper.querySelector("ecc-utils-design-code") as HTMLElement;
+      const el = wrapper.querySelector("ecc-utils-design-code") as LitElement;
+      await el.updateComplete;
       expect(el.getBoundingClientRect().width).to.equal(200);
     });
   });
@@ -83,12 +93,13 @@ describe("GlobalStyles", () => {
     });
 
     it("inherits the page font when --ecc-font-sans is unset", async () => {
-      const wrapper = await fixture(html`
+      const wrapper = fixtureSync<HTMLElement>(html`
         <div style="font-family: Georgia, serif">
           <ecc-utils-design-badge></ecc-utils-design-badge>
         </div>
       `);
-      const el = wrapper.querySelector("ecc-utils-design-badge") as Element;
+      const el = wrapper.querySelector("ecc-utils-design-badge") as LitElement;
+      await el.updateComplete;
       expect(getComputedStyle(el).fontFamily).to.equal("Georgia, serif");
     });
 
@@ -113,7 +124,7 @@ describe("GlobalStyles", () => {
       `);
       expect(
         getComputedStyle(inShadow(el, "[part=base]")).backgroundColor
-      ).to.equal(await resolveColor("oklch(0.205 0 0)"));
+      ).to.equal(resolveColor("oklch(0.205 0 0)"));
     });
 
     it("applies dark defaults via the dark attribute", async () => {
@@ -122,7 +133,7 @@ describe("GlobalStyles", () => {
       `);
       expect(
         getComputedStyle(inShadow(el, "[part=base]")).backgroundColor
-      ).to.equal(await resolveColor("oklch(0.985 0 0)"));
+      ).to.equal(resolveColor("oklch(0.985 0 0)"));
     });
 
     it("passes dark defaults to nested components", async () => {
@@ -133,7 +144,7 @@ describe("GlobalStyles", () => {
       await badge.updateComplete;
       expect(
         getComputedStyle(inShadow(badge, "[part=base]")).backgroundColor
-      ).to.equal(await resolveColor("oklch(0.985 0 0)"));
+      ).to.equal(resolveColor("oklch(0.985 0 0)"));
     });
 
     it("applies dark defaults via a .dark ancestor", async function darkAncestor() {
@@ -147,7 +158,7 @@ describe("GlobalStyles", () => {
       const el = wrapper.querySelector("ecc-utils-design-badge");
       expect(
         getComputedStyle(inShadow(el, "[part=base]")).backgroundColor
-      ).to.equal(await resolveColor("oklch(0.985 0 0)"));
+      ).to.equal(resolveColor("oklch(0.985 0 0)"));
     });
 
     // Tailwind dark: variants cannot see a dark attribute or class outside the
@@ -160,9 +171,9 @@ describe("GlobalStyles", () => {
       `);
       const style = getComputedStyle(inShadow(el, "[part=base]"));
       expect(style.backgroundColor).to.equal(
-        await resolveColor("oklch(0.704 0.191 22.216)")
+        resolveColor("oklch(0.704 0.191 22.216)")
       );
-      expect(style.color).to.equal(await resolveColor("oklch(0.205 0 0)"));
+      expect(style.color).to.equal(resolveColor("oklch(0.205 0 0)"));
     });
 
     it("lets explicit tokens override dark defaults", async () => {

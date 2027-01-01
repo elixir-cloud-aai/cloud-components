@@ -520,6 +520,13 @@ describe("ecc-client-ga4gh-service-registry-services", () => {
       expect(seen).to.include.members(["s1", "s2", "s3"]);
     });
 
+    // The column follows its actions through a `ResizeObserver`, which only runs
+    // when the browser draws a frame. WebKit can hold back frames for seconds
+    // on busy runners, so these tests wait longer than the defaults.
+    const FRAME_TEST_TIMEOUT = 20000;
+    const columnWidth = (predicate: () => unknown, message?: string) =>
+      waitUntil(predicate, message, { timeout: 8000 });
+
     [1280, 1920].forEach((width) => {
       it(`fits wide row actions in their cell at ${width} px`, async () => {
         const el = await renderLoaded();
@@ -529,7 +536,7 @@ describe("ecc-client-ga4gh-service-registry-services", () => {
           litHtml`<button class="wide">Remove verification</button>
             <button class="wide">View Details</button>`;
         await el.updateComplete;
-        await waitUntil(
+        await columnWidth(
           () => el.style.getPropertyValue("--_actions-width"),
           "actions column not fitted"
         );
@@ -555,7 +562,7 @@ describe("ecc-client-ga4gh-service-registry-services", () => {
             );
           });
         });
-      });
+      }).timeout(FRAME_TEST_TIMEOUT);
     });
 
     it("keeps the columns aligned for actions of different widths", async () => {
@@ -568,7 +575,7 @@ describe("ecc-client-ga4gh-service-registry-services", () => {
               ><button>View Details</button>`
           : litHtml`<button>Verify</button>`;
       await el.updateComplete;
-      await waitUntil(() => el.style.getPropertyValue("--_actions-width"));
+      await columnWidth(() => el.style.getPropertyValue("--_actions-width"));
 
       const expectAligned = () => {
         const lefts = [
@@ -596,9 +603,9 @@ describe("ecc-client-ga4gh-service-registry-services", () => {
       const wide = width();
       el.rowActions = () => litHtml`<button>Verify</button>`;
       await el.updateComplete;
-      await waitUntil(() => width() < wide, "actions column not narrowed");
+      await columnWidth(() => width() < wide, "actions column not narrowed");
       expectAligned();
-    });
+    }).timeout(FRAME_TEST_TIMEOUT);
 
     it("fits slotted actions that change after a reconnect", async () => {
       const el = await renderLoaded();
@@ -609,7 +616,7 @@ describe("ecc-client-ga4gh-service-registry-services", () => {
       slotted.style.whiteSpace = "nowrap";
       slotted.textContent = "Go";
       el.appendChild(slotted);
-      await waitUntil(
+      await columnWidth(
         () => el.style.getPropertyValue("--_actions-width"),
         "actions column not fitted"
       );
@@ -621,8 +628,8 @@ describe("ecc-client-ga4gh-service-registry-services", () => {
       parent.appendChild(el);
       const before = width();
       slotted.textContent = "Remove verification and View Details";
-      await waitUntil(() => width() > before, "actions column not widened");
-    });
+      await columnWidth(() => width() > before, "actions column not widened");
+    }).timeout(FRAME_TEST_TIMEOUT);
 
     it("accepts DOM nodes from rowActions", async () => {
       const el = await renderLoaded();
