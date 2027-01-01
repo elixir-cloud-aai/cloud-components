@@ -19,6 +19,8 @@ function neverAnswer(_input: RequestInfo | URL, init: RequestInit = {}) {
 const BODY_METHODS = [
   "arrayBuffer",
   "blob",
+  // Not in all browsers, and not in TypeScript 4.3's DOM
+  ...("bytes" in Response.prototype ? ["bytes" as "text"] : []),
   "formData",
   "json",
   "text",

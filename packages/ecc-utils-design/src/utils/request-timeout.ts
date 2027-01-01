@@ -133,8 +133,9 @@ function withBodyTimeout(
  * @param input Resource to fetch
  * @param init Options of the request
  * @param timeout Deadline in milliseconds, `0` for none
- * @returns The response, as from `fetch`; rejects with a `RangeError` for an
- *   invalid timeout (see `resolveRequestTimeout()`)
+ * @returns The response; its methods that read the body also reject with the
+ *   `RequestTimeoutError` once the deadline has expired. Rejects with a
+ *   `RangeError` for an invalid timeout (see `resolveRequestTimeout()`)
  */
 export async function fetchWithTimeout(
   input: RequestInfo | URL,
