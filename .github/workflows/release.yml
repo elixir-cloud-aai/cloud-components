@@ -131,14 +131,14 @@ jobs:
       # the Contributing page of the documentation), the tags and the
       # existing releases, before anything is published
       - name: Check the release notes
-        uses: elixir-cloud-aai/.github/actions/publish-release@31f22fccc1f3c597ed7c1d1f75b2f85522155348 # v1.1.0
+        uses: elixir-cloud-aai/.github/actions/publish-release@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
           notes: docs/releases/${{ steps.version.outputs.version }}.md
           commit: ${{ github.sha }}
           check-only: "true"
 
       - name: Use Node.js 24.x
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.x
           # No dependency cache in releases (cache poisoning); `package.json`
@@ -176,7 +176,7 @@ jobs:
           persist-credentials: false
 
       - name: Use Node.js 24.x
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.x
           # The runner's cached Node.js 24 may bundle an npm without `stage`
@@ -300,7 +300,7 @@ jobs:
           persist-credentials: false
 
       - name: Create release
-        uses: elixir-cloud-aai/.github/actions/publish-release@31f22fccc1f3c597ed7c1d1f75b2f85522155348 # v1.1.0
+        uses: elixir-cloud-aai/.github/actions/publish-release@dcd7fa1486ed33b3d7f680d00510de71bfbfb82e # v1.3.0
         with:
           notes: docs/releases/${{ needs.prepare.outputs.version }}.md
           commit: ${{ github.sha }}
