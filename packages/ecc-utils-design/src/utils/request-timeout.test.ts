@@ -37,11 +37,13 @@ class StalledResponse extends Response {
     BODY_METHODS.forEach((method) => {
       this[method] = () =>
         new Promise((_resolve, reject) => {
-          abortSignal.addEventListener("abort", () =>
+          const abort = () =>
             reject(
               new DOMException("The user aborted a request.", "AbortError")
-            )
-          );
+            );
+          // The deadline may have expired before the body is read
+          if (abortSignal.aborted) abort();
+          else abortSignal.addEventListener("abort", abort);
         });
     });
   }
