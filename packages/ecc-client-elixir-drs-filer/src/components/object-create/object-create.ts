@@ -500,11 +500,11 @@ export class ECCClientElixirDrsFilerObjectCreate extends LitElement {
                     <ecc-utils-design-select-item value="sha1"
                       >SHA1</ecc-utils-design-select-item
                     >
-                    <ecc-utils-design-select-item value="sha256"
-                      >SHA256</ecc-utils-design-select-item
+                    <ecc-utils-design-select-item value="sha-256"
+                      >SHA-256</ecc-utils-design-select-item
                     >
-                    <ecc-utils-design-select-item value="sha512"
-                      >SHA512</ecc-utils-design-select-item
+                    <ecc-utils-design-select-item value="sha-512"
+                      >SHA-512</ecc-utils-design-select-item
                     >
                   </ecc-utils-design-select-content>
                 </ecc-utils-design-select>

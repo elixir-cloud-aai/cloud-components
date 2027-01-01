@@ -16,22 +16,34 @@ that API. Earlier releases that register objects at `POST /objects` are unsuppor
 
 ## Usage
 
-Pass a bearer token from your application's login flow to the provider.
+Override `fetch` to request a current token from your app's OAuth client on every call.
 Registration requires a signed-in user, listing requires an admin by default,
 and replacement and deletion require an owner or admin. Keep tokens out of HTML.
-Authenticated requests require HTTPS, including relative URLs resolved against
-the document base. For local development, use an HTTPS proxy or omit the
-token when running DRS-Filer with authentication disabled.
+Use a trusted HTTPS endpoint in production. For local development you can use
+`http://localhost:8080/ga4gh/drs/v1`. If authentication is disabled, use
+`RestDrsFilerProvider` directly. Call `super.fetch` to retain request deadlines.
 
 ```js
 import "@elixir-cloud/drs-filer";
 import { RestDrsFilerProvider } from "@elixir-cloud/drs-filer/providers";
 
-const provider = new RestDrsFilerProvider(
-  "https://drs.example.org/ga4gh/drs/v1",
-  accessToken
+// oauth is your application's signed-in OAuth client.
+class AuthenticatedProvider extends RestDrsFilerProvider {
+  async fetch(input, init = {}, timeout) {
+    const headers = new Headers(
+      init.headers ?? (input instanceof Request ? input.headers : undefined)
+    );
+    headers.set("Authorization", `Bearer ${await oauth.getAccessToken()}`);
+    return super.fetch(input, { ...init, headers }, timeout);
+  }
+}
+
+const provider = new AuthenticatedProvider(
+  "https://drs.example.org/ga4gh/drs/v1"
 );
-const form = document.createElement("ecc-client-elixir-drs-filer-object-create");
+const form = document.createElement(
+  "ecc-client-elixir-drs-filer-object-create"
+);
 form.provider = provider;
 document.body.append(form);
 ```

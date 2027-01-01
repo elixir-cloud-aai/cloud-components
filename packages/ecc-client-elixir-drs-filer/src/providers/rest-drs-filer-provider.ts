@@ -1,4 +1,9 @@
 import {
+  fetchWithTimeout,
+  resolveRequestTimeout,
+} from "@elixir-cloud/design/utils";
+import type { RestProviderOptions } from "@elixir-cloud/design/utils";
+import {
   DrsFilerProvider,
   DrsObject,
   AccessURL,
@@ -8,40 +13,45 @@ import {
   RegisterResponse,
 } from "./drs-filer-provider.js";
 
-// Keep credentials off the provider's enumerable properties.
-const accessTokens = new WeakMap<RestDrsFilerProvider, string>();
-
 /**
  * Implementation of the DrsFilerProvider interface using direct REST API calls
  * This class provides DRS-Filer specific functionality for object management
  */
 export class RestDrsFilerProvider implements DrsFilerProvider {
-  readonly baseUrl: string;
+  /** Deadline of each request in milliseconds, `0` for none. */
+  public readonly timeout: number;
 
-  constructor(baseUrl: string, accessToken?: string) {
-    if (accessToken) accessTokens.set(this, accessToken);
-    this.baseUrl = baseUrl.replace(/\/+$/, "");
+  /**
+   * @param baseUrl Base URL of the DRS-Filer API
+   * @param options `timeout`: deadline of each request in milliseconds
+   *   (default 30 s, `0` for none)
+   */
+  constructor(
+    public readonly baseUrl: string,
+    options: RestProviderOptions = {}
+  ) {
+    this.timeout = resolveRequestTimeout(options);
   }
 
-  protected fetch(input: RequestInfo | URL, init?: RequestInit) {
-    // Resolve relative URLs just as fetch does, including the document base.
-    const request = new Request(input, init);
-    const accessToken = accessTokens.get(this);
-    if (
-      (accessToken || request.headers.has("Authorization")) &&
-      new URL(request.url).protocol !== "https:"
-    ) {
-      throw new Error("Bearer authentication requires HTTPS");
-    }
-    if (accessToken) {
-      try {
-        request.headers.set("Authorization", `Bearer ${accessToken}`);
-      } catch {
-        // Some runtimes include the rejected header value in the error.
-        throw new Error("Invalid bearer token");
-      }
-    }
-    return fetch(request);
+  /**
+   * Sends every request of this provider, with the provider's deadline.
+   * Override it in a subclass to add headers (e.g. `Authorization`) or
+   * otherwise change requests; call `super.fetch()` to keep the deadline.
+   * @param input Resource to fetch
+   * @param init Options of the request
+   * @param timeout Deadline of this request in milliseconds, `0` for none
+   *   (default: the provider's)
+   */
+  protected fetch(
+    input: RequestInfo | URL,
+    init?: RequestInit,
+    timeout: number = this.timeout
+  ) {
+    return fetchWithTimeout(input, init, timeout);
+  }
+
+  private get apiRoot(): string {
+    return this.baseUrl.replace(/\/+$/, "");
   }
 
   async getObjects(
@@ -54,7 +64,7 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
 
     const query = params.toString();
     const response = await this.fetch(
-      `${this.baseUrl}/objects${query ? `?${query}` : ""}`
+      `${this.apiRoot}/objects${query ? `?${query}` : ""}`
     );
     if (!response.ok) {
       throw new Error(`Failed to fetch objects: ${response.statusText}`);
@@ -64,7 +74,7 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
 
   async getObject(objectId: string, expand = false): Promise<DrsObject> {
     const encodedObjectId = encodeURIComponent(objectId);
-    let url = `${this.baseUrl}/objects/${encodedObjectId}`;
+    let url = `${this.apiRoot}/objects/${encodedObjectId}`;
 
     if (expand) {
       url += "?expand=true";
@@ -81,7 +91,7 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
     const encodedObjectId = encodeURIComponent(objectId);
     const encodedAccessId = encodeURIComponent(accessId);
     const response = await this.fetch(
-      `${this.baseUrl}/objects/${encodedObjectId}/access/${encodedAccessId}`
+      `${this.apiRoot}/objects/${encodedObjectId}/access/${encodedAccessId}`
     );
     if (!response.ok) {
       throw new Error(`Failed to fetch access URL: ${response.statusText}`);
@@ -90,7 +100,7 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
   }
 
   async getServiceInfo(): Promise<Service> {
-    const response = await this.fetch(`${this.baseUrl}/service-info`);
+    const response = await this.fetch(`${this.apiRoot}/service-info`);
     if (!response.ok) {
       throw new Error(`Failed to fetch service info: ${response.statusText}`);
     }
@@ -103,7 +113,7 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
     id?: string
   ): Promise<RegisterResponse> {
     const path = id === undefined ? "register" : encodeURIComponent(id);
-    const response = await this.fetch(`${this.baseUrl}/objects/${path}`, {
+    const response = await this.fetch(`${this.apiRoot}/objects/${path}`, {
       method: id === undefined ? "POST" : "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(object),
@@ -135,7 +145,7 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
   async deleteObject(id: string): Promise<void> {
     const encodedObjectId = encodeURIComponent(id);
     const response = await this.fetch(
-      `${this.baseUrl}/objects/${encodedObjectId}`,
+      `${this.apiRoot}/objects/${encodedObjectId}`,
       {
         method: "DELETE",
       }
@@ -150,7 +160,7 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
     const encodedObjectId = encodeURIComponent(objectId);
     const encodedAccessId = encodeURIComponent(accessId);
     const response = await this.fetch(
-      `${this.baseUrl}/objects/${encodedObjectId}/access/${encodedAccessId}`,
+      `${this.apiRoot}/objects/${encodedObjectId}/access/${encodedAccessId}`,
       {
         method: "DELETE",
       }
@@ -162,7 +172,7 @@ export class RestDrsFilerProvider implements DrsFilerProvider {
   }
 
   async updateServiceInfo(service: ServiceRegister): Promise<void> {
-    const response = await this.fetch(`${this.baseUrl}/service-info`, {
+    const response = await this.fetch(`${this.apiRoot}/service-info`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

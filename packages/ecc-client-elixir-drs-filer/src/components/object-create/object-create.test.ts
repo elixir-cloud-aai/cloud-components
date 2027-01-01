@@ -40,6 +40,17 @@ async function setup(type: "blob" | "bundle") {
     await click("Add Checksum");
     edit('[placeholder="Enter checksum value"]', checksum);
   };
+  const selectChecksum = (algorithm: string) => {
+    const item = root.querySelector(
+      `ecc-utils-design-select-item[value="${algorithm}"]`
+    )!;
+    const select = item.closest("ecc-utils-design-select")!;
+    select.dispatchEvent(
+      new CustomEvent("ecc-input-changed", {
+        detail: { value: item.getAttribute("value") },
+      })
+    );
+  };
   const addAccessMethod = async () => {
     await click("Add Access Method");
     edit('[placeholder="Enter access URL"]', url);
@@ -77,6 +88,7 @@ async function setup(type: "blob" | "bundle") {
   await el.updateComplete;
   return {
     addChecksum,
+    selectChecksum,
     addAccessMethod,
     addContent,
     omitAccessUrl,
@@ -261,6 +273,18 @@ describe("DRS-Filer object registration", () => {
     expect(object.access_methods).to.deep.equal([
       { type: "https", access_url: { url } },
     ]);
+  });
+
+  ["sha-256", "sha-512"].forEach((type) => {
+    it(`submits the selected ${type} checksum name`, async () => {
+      const form = await setup("blob");
+      await form.addChecksum();
+      form.selectChecksum(type);
+      await form.addAccessMethod();
+      expect((await form.submit()).checksums).to.deep.equal([
+        { type, checksum },
+      ]);
+    });
   });
 
   it("registers a blob with its checksum and access method", async () => {

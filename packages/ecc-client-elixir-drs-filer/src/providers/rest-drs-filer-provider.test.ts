@@ -1,5 +1,6 @@
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { expect } from "@open-wc/testing";
+import { RequestTimeoutError } from "@elixir-cloud/design/utils";
 import type { DrsObjectRegister } from "./drs-filer-provider.js";
 import { RestDrsFilerProvider } from "./rest-drs-filer-provider.js";
 
@@ -13,16 +14,13 @@ const metadata: DrsObjectRegister = {
 };
 
 describe("DRS-Filer REST provider", () => {
-  const provider = new RestDrsFilerProvider(`${base}/`, "test-token");
+  const provider = new RestDrsFilerProvider(`${base}/`);
   const originalFetch = window.fetch;
   let request: Request;
-  let fetchCount: number;
   let response: Response;
 
   beforeEach(() => {
-    fetchCount = 0;
     window.fetch = async (input, init) => {
-      fetchCount += 1;
       request = new Request(input, init);
       return response;
     };
@@ -35,7 +33,6 @@ describe("DRS-Filer REST provider", () => {
   function checkRequest(method: string, path: string) {
     expect(request.method).to.equal(method);
     expect(request.url).to.equal(base + path);
-    expect(request.headers.get("Authorization")).to.equal("Bearer test-token");
   }
 
   it("registers metadata and returns the generated string ID", async () => {
@@ -100,57 +97,48 @@ describe("DRS-Filer REST provider", () => {
     checkRequest("DELETE", "/objects/a%3Ab");
   });
 
-  it("refuses to send a bearer token over HTTP, even on localhost", async () => {
-    const insecure = new RestDrsFilerProvider(
-      "http://localhost:8080",
-      "secret"
-    );
+  it("uses the current token on each request through the fetch override", async () => {
+    let token = "first";
+    class AuthenticatedProvider extends RestDrsFilerProvider {
+      protected fetch(
+        input: RequestInfo | URL,
+        init?: RequestInit,
+        timeout?: number
+      ) {
+        const headers = new Headers(init?.headers);
+        headers.set("Authorization", `Bearer ${token}`);
+        return super.fetch(input, { ...init, headers }, timeout);
+      }
+    }
+
+    const local = "http://localhost:8080/ga4gh/drs/v1";
+    const client = new AuthenticatedProvider(local);
+    response = new Response('{"objects":[]}');
+    await client.getObjects();
+    expect(request.url).to.equal(`${local}/objects`);
+    expect(request.headers.get("Authorization")).to.equal("Bearer first");
+
+    token = "refreshed";
     response = new Response('"id"');
-    try {
-      await insecure.createObject(metadata);
-    } catch (error) {
-      expect((error as Error).message).to.equal(
-        "Bearer authentication requires HTTPS"
-      );
-      expect(fetchCount).to.equal(0);
-      return;
-    }
-    expect.fail("Expected insecure registration to be rejected");
+    await client.createObject(metadata);
+    expect(request.headers.get("Authorization")).to.equal("Bearer refreshed");
+    expect(request.headers.get("Content-Type")).to.equal("application/json");
+    expect(request.method).to.equal("POST");
+    expect(await request.json()).to.deep.equal(metadata);
   });
 
-  it("uses the resolved protocol for relative API endpoints", async () => {
-    const relative = new RestDrsFilerProvider("/ga4gh/drs/v1", "test-token");
-    const baseElement = document.createElement("base");
-    document.head.prepend(baseElement);
-    try {
-      baseElement.href = "http://example.org/";
-      response = new Response('{"objects":[]}');
-      const error = await relative.getObjects().catch((err: Error) => err);
-      expect(error).to.be.instanceOf(Error);
-      expect(fetchCount).to.equal(0);
-
-      baseElement.href = "https://example.org/";
-      await relative.getObjects();
-      checkRequest("GET", "/objects");
-    } finally {
-      baseElement.remove();
-    }
-  });
-
-  it("does not echo a malformed bearer token in errors", async () => {
-    const invalid = new RestDrsFilerProvider(base, "secret\ninvalid");
-    try {
-      await invalid.getObjects();
-    } catch (error) {
-      expect((error as Error).message).to.equal("Invalid bearer token");
-      expect(fetchCount).to.equal(0);
-      return;
-    }
-    expect.fail("Expected the malformed token to be rejected");
-  });
-
-  it("keeps the token out of serialized provider settings", () => {
-    expect(JSON.stringify(provider)).not.to.include("test-token");
+  it("applies the configured deadline to registration", async () => {
+    window.fetch = (_, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new Error("aborted"))
+        );
+      });
+    const client = new RestDrsFilerProvider(base, { timeout: 10 });
+    const result = await client
+      .createObject(metadata)
+      .catch((error: Error) => error);
+    expect(result).to.be.instanceOf(RequestTimeoutError);
   });
 
   it("omits credentials when no token is configured", async () => {

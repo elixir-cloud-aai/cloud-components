@@ -46,8 +46,10 @@
       <label for="token">Access token</label>
       <input id="token" type="password" autocomplete="off" disabled />
       <p>
-        Use a trusted HTTPS endpoint with a token from your sign-in session.
-        Leave the token empty only for a service with authentication disabled.
+        Use a trusted HTTPS endpoint in production or http://localhost:8080 for
+        local development. Replace the token here when it refreshes. Each
+        request reads the current value. Leave the token empty only for a
+        service with authentication disabled.
       </p>
       <button type="submit">Apply settings</button>
       <p id="message" role="status"></p>
@@ -78,24 +80,31 @@
           "Open this demo over HTTPS or localhost to enter a token.";
       }
 
-      connection.addEventListener("input", () => {
+      class AuthenticatedProvider extends RestDrsFilerProvider {
+        fetch(input, init, timeout) {
+          const original = input instanceof Request ? input.headers : undefined;
+          const headers = new Headers(init?.headers ?? original);
+          const currentToken = token.value.trim();
+          if (currentToken) {
+            headers.set("Authorization", `Bearer ${currentToken}`);
+          }
+          return super.fetch(input, { ...init, headers }, timeout);
+        }
+      }
+
+      endpoint.addEventListener("input", () => {
         registration.hidden = true;
+        token.value = "";
       });
       connection.addEventListener("submit", (event) => {
         event.preventDefault();
         const url = new URL(endpoint.value);
-        const accessToken = token.value.trim();
-        token.value = "";
-        const anonymousHttp = url.protocol === "http:" && !accessToken;
-        if (url.protocol !== "https:" && !anonymousHttp) {
-          message.textContent =
-            "Use an HTTPS endpoint for authenticated registration.";
+        if (!["https:", "http:"].includes(url.protocol)) {
+          message.textContent = "Enter an HTTP or HTTPS endpoint.";
           return;
         }
-        creator.provider = new RestDrsFilerProvider(url.href, accessToken);
-        message.textContent = accessToken
-          ? "Token applied for this session."
-          : "No token configured.";
+        creator.provider = new AuthenticatedProvider(url.href);
+        message.textContent = `Using ${url.origin}`;
         registration.hidden = false;
       });
     </script>
