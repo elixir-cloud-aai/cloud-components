@@ -16,6 +16,42 @@ function neverAnswer(_input: RequestInfo | URL, init: RequestInit = {}) {
   });
 }
 
+const BODY_METHODS = [
+  "arrayBuffer",
+  "blob",
+  "formData",
+  "json",
+  "text",
+] as const;
+
+/**
+ * A response that starts and then stalls. As browsers do for a real one,
+ * reading the body rejects with a plain `AbortError` once the signal aborts,
+ * whatever the abort reason is.
+ */
+class StalledResponse extends Response {
+  constructor(private readonly abortSignal: AbortSignal) {
+    super("");
+    BODY_METHODS.forEach((method) => {
+      this[method] = () =>
+        new Promise((_resolve, reject) => {
+          abortSignal.addEventListener("abort", () =>
+            reject(
+              new DOMException("The user aborted a request.", "AbortError")
+            )
+          );
+        });
+    });
+  }
+
+  clone() {
+    return new StalledResponse(this.abortSignal);
+  }
+}
+
+const stallInBody = async (_input: RequestInfo | URL, init?: RequestInit) =>
+  new StalledResponse(init?.signal as AbortSignal);
+
 /** Resolves with the rejection reason of a promise, fails if it fulfils. */
 async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
   try {
@@ -101,6 +137,75 @@ describe("fetchWithTimeout()", () => {
     });
 
     expect(signal?.reason).to.be.instanceOf(RequestTimeoutError);
+  });
+
+  BODY_METHODS.forEach((method) => {
+    it(`rejects with the timeout error if ${method}() stalls`, async () => {
+      fetchStub.callsFake(stallInBody);
+
+      const response = await fetchWithTimeout(
+        "https://api.example.org/things",
+        {},
+        20
+      );
+
+      expect(response).to.be.instanceOf(Response);
+      expect(response.ok).to.equal(true);
+      const error = await rejectionOf(response[method]());
+      expect(error).to.be.instanceOf(RequestTimeoutError);
+      expect((error as RequestTimeoutError).timeout).to.equal(20);
+    });
+  });
+
+  it("rejects with the timeout error if the body of a clone stalls", async () => {
+    fetchStub.callsFake(stallInBody);
+
+    const response = await fetchWithTimeout(
+      "https://api.example.org/things",
+      {},
+      20
+    );
+    const errors = await Promise.all([
+      rejectionOf(response.clone().json()),
+      rejectionOf(response.clone().clone().text()),
+      rejectionOf(response.json()),
+    ]);
+
+    errors.forEach((error) =>
+      expect(error).to.be.instanceOf(RequestTimeoutError)
+    );
+  });
+
+  it("passes other errors of reading the body on", async () => {
+    fetchStub.callsFake(async () => new Response("no JSON"));
+
+    const response = await fetchWithTimeout(
+      "https://api.example.org/things",
+      {},
+      20
+    );
+    expect(await rejectionOf(response.json())).to.be.instanceOf(SyntaxError);
+
+    // Also once the deadline has expired
+    await new Promise((resolve) => {
+      setTimeout(resolve, 40);
+    });
+    expect(await rejectionOf(response.text())).to.be.instanceOf(TypeError);
+  });
+
+  it("keeps the error of a body that the caller aborts", async () => {
+    fetchStub.callsFake(stallInBody);
+    const caller = new AbortController();
+
+    const response = await fetchWithTimeout(
+      "https://api.example.org/things",
+      { signal: caller.signal },
+      1000
+    );
+    const error = rejectionOf(response.json());
+    caller.abort();
+
+    expect(((await error) as Error).name).to.equal("AbortError");
   });
 
   it("sets no deadline for a timeout of 0", async () => {
