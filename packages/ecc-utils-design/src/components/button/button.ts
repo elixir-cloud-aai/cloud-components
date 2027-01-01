@@ -53,6 +53,15 @@ export class EccUtilsDesignButton extends LitElement {
   @property({ type: String }) size: Size = "default";
   @property({ type: Boolean, reflect: true }) disabled = false;
 
+  constructor() {
+    super();
+    // The inner button lets clicks through to the host when it is disabled.
+    // Capture them there, before the listeners of the app run.
+    this.addEventListener("click", (event) => this.onHostClick(event), {
+      capture: true,
+    });
+  }
+
   render() {
     const classes = cn(
       buttonBase,
@@ -62,22 +71,16 @@ export class EccUtilsDesignButton extends LitElement {
     );
 
     return html`
-      <button
-        part="base"
-        class=${classes}
-        ?disabled=${this.disabled}
-        @click=${this._onClick}
-      >
+      <button part="base" class=${classes} ?disabled=${this.disabled}>
         <slot></slot>
       </button>
     `;
   }
 
-  private _onClick(e: Event) {
-    if (this.disabled) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
+  private onHostClick(event: Event) {
+    if (!this.disabled) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
   }
 }
 

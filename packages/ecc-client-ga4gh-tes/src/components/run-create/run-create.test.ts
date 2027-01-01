@@ -412,10 +412,10 @@ describe("ecc-client-ga4gh-tes-run-create", () => {
       submitted = true;
     });
 
-    buttonByText(el, "Submit Task").click();
-    await waitUntil(() =>
-      el.shadowRoot!.textContent!.includes("Executor 1: image is required")
-    );
+    const submit = buttonByText(el, "Submit Task") as HTMLButtonElement;
+    expect(submit.disabled).to.equal(true);
+    submit.click();
+    await el.updateComplete;
 
     expect(calls).to.equal(0);
     expect(submitted).to.equal(false);
@@ -814,5 +814,28 @@ describe("ecc-client-ga4gh-tes-run-create", () => {
         backend_parameters_strict: true,
       },
     });
+  });
+
+  it("sends one request if Submit is clicked again while submitting", async () => {
+    const requests: TaskRequest[] = [];
+    const el = await create(
+      mockProvider({
+        createTask: (request) => {
+          requests.push(request);
+          return new Promise(() => {
+            // Never settles, so the form keeps submitting
+          });
+        },
+      })
+    );
+    fill(el, { executors: [executor()] });
+    await el.updateComplete;
+    const submit = buttonByText(el, "Submit Task");
+
+    submit.click();
+    submit.click();
+    await el.updateComplete;
+    submit.click();
+    expect(requests).to.have.length(1);
   });
 });

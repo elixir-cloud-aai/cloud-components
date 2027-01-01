@@ -412,6 +412,8 @@ export class ECCClientGa4ghTesRunCreate extends LitElement {
   }
 
   private async handleSubmit(): Promise<void> {
+    if (this.submitting) return;
+
     const provider = this.activeProvider;
     if (!provider) {
       this.error = NO_SOURCE_ERROR;
