@@ -5,6 +5,9 @@ import { Callout } from 'nextra/components';
 Requests of the REST providers have a deadline, so that a server that never
 answers makes the component show an error instead of loading forever. When
 the deadline expires, the request rejects with a `RequestTimeoutError`.
+The same goes for `json()`, `text()` and the other methods that read the
+response, if it starts and then stalls; only reading the stream `response.body`
+yourself may give the browser's `AbortError` instead.
 
 The deadline is **30 seconds** by default and covers the whole request,
 including reading the response. Set it per provider with the `timeout` option
