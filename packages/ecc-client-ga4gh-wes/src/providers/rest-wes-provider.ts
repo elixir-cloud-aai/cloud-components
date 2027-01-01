@@ -1,4 +1,9 @@
 import {
+  fetchWithTimeout,
+  resolveRequestTimeout,
+} from "@elixir-cloud/design/utils";
+import type { RestProviderOptions } from "@elixir-cloud/design/utils";
+import {
   WesProvider,
   ServiceInfo,
   RunListResponse,
@@ -16,17 +21,38 @@ import {
 export class RestWesProvider implements WesProvider {
   protected baseUrl: string;
 
-  constructor(baseUrl: string) {
+  /**
+   * Deadline of each request except `runWorkflow()` in milliseconds, `0` for
+   * none.
+   */
+  public readonly timeout: number;
+
+  /**
+   * @param baseUrl Base URL of the WES API
+   * @param options `timeout`: deadline of each request except
+   *   `runWorkflow()` in milliseconds (default 30 s, `0` for none)
+   */
+  constructor(baseUrl: string, options: RestProviderOptions = {}) {
     this.baseUrl = baseUrl.endsWith("/") ? baseUrl.slice(0, -1) : baseUrl;
+    this.timeout = resolveRequestTimeout(options);
   }
 
   /**
-   * Sends every request of this provider. Override it in a subclass to add
-   * headers (e.g. `Authorization`) or otherwise change requests.
+   * Sends every request of this provider, with the provider's deadline.
+   * Override it in a subclass to add headers (e.g. `Authorization`) or
+   * otherwise change requests; call `super.fetch()` to keep the deadline.
+   * Pass `timeout` on, as `runWorkflow()` uses it to have no deadline.
+   * @param input Resource to fetch
+   * @param init Options of the request
+   * @param timeout Deadline of this request in milliseconds, `0` for none
+   *   (default: the provider's)
    */
-  // eslint-disable-next-line class-methods-use-this
-  protected fetch(input: RequestInfo | URL, init?: RequestInit) {
-    return fetch(input, init);
+  protected fetch(
+    input: RequestInfo | URL,
+    init?: RequestInit,
+    timeout: number = this.timeout
+  ) {
+    return fetchWithTimeout(input, init, timeout);
   }
 
   private static async handleResponse<T>(response: Response): Promise<T> {
@@ -102,10 +128,13 @@ export class RestWesProvider implements WesProvider {
       });
     }
 
-    const response = await this.fetch(`${this.baseUrl}/runs`, {
-      method: "POST",
-      body: formData,
-    });
+    // No deadline: the upload takes as long as the attachments are large, and
+    // the server may have created the run already when a deadline expires
+    const response = await this.fetch(
+      `${this.baseUrl}/runs`,
+      { method: "POST", body: formData },
+      0
+    );
 
     return RestWesProvider.handleResponse<RunId>(response);
   }
