@@ -18,7 +18,7 @@ const config: DocsThemeConfig = {
     icon: <RiGithubFill />,
   },
   chat: {
-    link: 'https://join.slack.com/t/elixir-cloud/shared_invite/enQtNzA3NTQ5Mzg2NjQ3LTZjZGI1OGQ5ZTRiOTRkY2ExMGUxNmQyODAxMDdjM2EyZDQ1YWM0ZGFjOTJhNzg5NjE0YmJiZTZhZDVhOWE4MWM',
+    link: 'https://elixir-on.cloud/slack',
     icon: <RiSlackFill />,
   },
   docsRepositoryBase:
